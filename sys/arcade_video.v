@@ -201,7 +201,8 @@ module screen_rotate
 	output        DDRAM_RD
 );
 
-parameter MEM_BASE    = 7'b0010010; // buffer at 0x24000000, 3x8MB
+parameter MEM_BASE = 7'b0001110; // ch96: 0x1C000000 (32MB grid). Buffer 2 (0x1D000000) shares the app LFB base, which is idle in MISTER_FB game mode. Avoids the scaler vbuf (0x1E800000-0x20000000, 3x8M). DE10 used 7'b0010010 -> 0x24000000
+
 
 reg  do_flip;
 
@@ -242,7 +243,7 @@ end
 
 reg [1:0] i_fb,o_fb;
 always @(posedge CLK_VIDEO) begin
-	reg old_vbl,old_vs,ready;
+	reg old_vbl,old_vs;
 	old_vbl <= FB_VBL;
 	old_vs <= VGA_VS;
 
@@ -251,15 +252,8 @@ always @(posedge CLK_VIDEO) begin
 		if(~old_vs & VGA_VS)  i_fb<={1'b0,~i_fb[0]};
 	end
 	else begin
-		if(~old_vs & VGA_VS) begin
-			i_fb<=buf_next(i_fb,o_fb);
-			ready<=1;
-		end
-		if(~old_vbl & FB_VBL) begin
-			if(~old_vs & VGA_VS) o_fb<=i_fb;                // frame finished on this same clock
-			else if(ready)       o_fb<=buf_next(o_fb,i_fb); // newest finished frame, otherwise repeat
-			ready<=0;
-		end
+		if(~old_vbl & FB_VBL) o_fb<=buf_next(o_fb,i_fb);
+		if(~old_vs & VGA_VS)  i_fb<=buf_next(i_fb,o_fb);
 	end
 end
 
