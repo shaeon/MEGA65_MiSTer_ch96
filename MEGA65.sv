@@ -252,7 +252,7 @@ localparam ATTIC_DDR3 = 1;
 
 // Attic RAM window in the DDR3: $30000000, 64MB by default (DE10-Nano, 1GB).
 // Boards with less DDR3 set MEGA65_ATTIC_BASE_MB / MEGA65_ATTIC_SIZE_LOG2
-// (the Chameleon96 uses 8MB at $1C000000).
+// (the Chameleon96 uses 64MB at $10000000).
 `ifdef MEGA65_ATTIC_BASE_MB
 localparam ATTIC_BASE_MB = `MEGA65_ATTIC_BASE_MB;
 `else

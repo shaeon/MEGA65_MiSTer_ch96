@@ -130,7 +130,8 @@ MEGA65 compilan igual). Más detalles en el [README en inglés](README.md).
 La versión para la Chameleon96 (512 MB de DDR3, Template_MiSTer_ch96 de Manuel
 Teira) está en [shaeon/MEGA65_MiSTer_ch96](https://github.com/shaeon/MEGA65_MiSTer_ch96).
 Sigue a este repositorio y genera `MEGA65_AAAAMMDD_ch96.rbf`; allí la RAM attic
-es de 8 MB, en la dirección $1C000000 de la DDR3.
+es de 64 MB, en la dirección $10000000 de la DDR3, dentro de los 256 MB que
+el Linux de la Chameleon96 reserva para la FPGA.
 
 ## Créditos
 
