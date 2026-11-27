@@ -24,25 +24,36 @@ D81 son los mismos que en MiSTer.
 ### Memoria
 
 La DE10-Nano tiene 1 GB de DDR3 y el core pone la RAM attic (la RAM de
-expansión de 8 MB del MEGA65, en $8000000) en una ventana de 64 MB en
-$30000000. La Chameleon96 tiene la mitad, 512 MB, y esa dirección no existe.
-Aquí la RAM attic ocupa **8 MB a partir de $1C000000**, la zona que el
-framework de la Chameleon96 deja para la FPGA (el búfer de rotación de
-pantalla de los cores arcade, que este core no usa), por debajo del búfer del
-escalador en $1E800000. Linux no toca esa zona.
+expansión del MEGA65, en $8000000) en una ventana de 64 MB en $30000000. La
+Chameleon96 tiene la mitad, 512 MB, y esa dirección no existe.
 
-8 MB es justo lo que tiene la RAM attic del MEGA65 real. Las direcciones por
-encima de $8800000 (que en la DE10-Nano llegaban hasta 64 MB) aquí se repiten
-cada 8 MB.
+El Linux de la Chameleon96 (device tree de teiram/linux-socfpga, rama
+`chameleon96`) solo usa los primeros 256 MB: de $10000000 a $1FFFFFFF es
+`reserved-memory` con `no-map`, para la FPGA. Dentro de esa zona:
+
+| Dirección | Tamaño | Quién la usa |
+|---|---|---|
+| $10000000 | 64 MB | **RAM attic del MEGA65** (es la ventana que usa el ao486 en su core) |
+| $1B800000 | | Disquete GCR del C64 (solo en ese core) |
+| $1C000000 | 16 MB | Búferes de rotación de pantalla (`arcade_video.v`, solo cores que la usan; el tercero comparte $1D000000) |
+| $1D000000 | 8 MB | Framebuffer de Linux / Main_MiSTer |
+| $1E800000 | 24 MB | Búferes del escalador; carga de ficheros por DDR3 (`fpga_mem`) |
+| $1FF00000 | | Buzones de red de algunos cores |
+| $1FFFF000 | 4 KB | Buzón entre Main_MiSTer y el core |
+
+Así que la RAM attic ocupa **64 MB a partir de $10000000**, igual que en la
+DE10-Nano: ni Linux ni Main_MiSTer tocan esa zona mientras está cargado este
+core.
 
 Se elige en `MEGA65_ch96.qsf` con dos macros que lee `MEGA65.sv`:
 
 ```
-set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_BASE_MB=448"
-set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_SIZE_LOG2=23"
+set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_BASE_MB=256"
+set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_SIZE_LOG2=26"
 ```
 
-Sin ellas (en la DE10-Nano) son 768 MB ($30000000) y 2^26 (64 MB).
+Sin ellas (en la DE10-Nano) son 768 MB ($30000000) y 2^26 (64 MB): solo cambia
+la base.
 
 La Chameleon96 no tiene SDRAM, pero el core no la necesita: la RAM attic va en
 la DDR3 y el resto de la memoria del MEGA65 (384 KB de chip RAM, ROM, colour
@@ -127,9 +138,9 @@ git clone --recursive https://github.com/shaeon/MEGA65_MiSTer_ch96
 
 y abrir `MEGA65_ch96.qpf` en Quartus Prime Lite 17.0.
 
-Con Quartus 17.0.2 y el framework de Template_MiSTer_ch96: 33.146 de 41.910
+Con Quartus 17.0.2 y el framework de Template_MiSTer_ch96: 33.235 de 41.910
 ALMs (79 %), 541 de 553 bloques M10K (98 %) y 106 de 112 DSP. Todos los
-relojes tienen holgura positiva menos el de 162 MHz del core (−0,37 ns en el
+relojes tienen holgura positiva menos el de 162 MHz del core (−0,13 ns en el
 modelo lento, el mismo camino que en la DE10-Nano, −0,47 ns allí).
 
 ## Créditos
@@ -155,11 +166,11 @@ is unchanged; `sys/` is Manuel Teira's Chameleon96 MiSTer framework
 plus the `MEGA65_ch96` Quartus revision.
 
 - **Memory:** the Chameleon96 has 512 MB of DDR3 (half of the DE10-Nano).
-  The attic RAM is 8 MB (the size of the real MEGA65's) at DDR3 address
-  $1C000000, the area the ch96 framework keeps for the FPGA (arcade rotation
-  buffer, unused by this core), below the scaler at $1E800000. Set with the
-  `MEGA65_ATTIC_BASE_MB=448` and `MEGA65_ATTIC_SIZE_LOG2=23` macros in
-  `MEGA65_ch96.qsf`. No SDRAM is needed.
+  Its Linux device tree keeps $10000000-$1FFFFFFF for the FPGA (no-map).
+  The attic RAM is 64 MB at $10000000, as on the DE10-Nano, clear of the
+  rotation buffers ($1C000000), the Linux framebuffer ($1D000000) and the
+  scaler ($1E800000). Set with the `MEGA65_ATTIC_BASE_MB=256` and
+  `MEGA65_ATTIC_SIZE_LOG2=26` macros in `MEGA65_ch96.qsf`. No SDRAM is needed.
 - RBF files: `releases/MEGA65_YYYYMMDD_ch96.rbf` (Chameleon96 only).
 - `sync.yml` merges the main repository every night, drops non-`_ch96` RBF
   files and starts `build_ch96.yml`. Other conflicts stop the workflow and are

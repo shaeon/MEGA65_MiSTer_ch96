@@ -62,11 +62,13 @@ set_global_assignment -name VERILOG_MACRO "MISTER_SMALL_VBUF=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ALSA=1"
 
-# Chameleon96: 512 MB of DDR3. Attic RAM: 8 MB at $1C000000 (448 MB), the
-# area the ch96 framework keeps for the FPGA (arcade rotation buffer, which
-# this core does not use), below the scaler at $1E800000.
-set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_BASE_MB=448"
-set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_SIZE_LOG2=23"
+# Chameleon96: 512 MB of DDR3; Linux keeps $10000000-$1FFFFFFF for the FPGA
+# (reserved-memory no-map in the ch96 device tree). Attic RAM: 64 MB at
+# $10000000 (256 MB), the window ao486 uses for itself. Above it: C64 GCR
+# ($1B800000), arcade rotation ($1C000000), Main framebuffer ($1D000000),
+# scaler and file loading ($1E800000-$1FFFFFFF).
+set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_BASE_MB=256"
+set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_SIZE_LOG2=26"
 
 set_global_assignment -name SDC_FILE MEGA65_ch96.sdc
 
