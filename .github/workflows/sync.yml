@@ -11,7 +11,8 @@
 #   4. Sube el resultado y lanza build_ch96.yml.
 #
 # Un push hecho con GITHUB_TOKEN no lanza otros workflows; por eso se lanza
-# la compilacion con "gh workflow run" (workflow_dispatch si funciona).
+# la compilacion con "gh workflow run" (workflow_dispatch) en este mismo
+# repositorio (--repo).
 
 name: Sync
 
@@ -102,4 +103,6 @@ jobs:
         if: steps.sync.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run build_ch96.yml --ref main
+        # --repo: sin el, gh elige el repositorio por los remotos de git y
+        # con "upstream" anadido buscaria el workflow en shaeon/MEGA65_MiSTer
+        run: gh workflow run build_ch96.yml --ref main --repo "$GITHUB_REPOSITORY"
