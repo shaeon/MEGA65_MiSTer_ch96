@@ -1,6 +1,8 @@
 -- MEGA65 MiSTer port: replacement for the generated colourram.vhdl
 -- 32KB colour RAM (entity ram8x32k). Port A: CPU r/w, port B: VIC-IV read.
 -- Explicit altsyncram (inference duplicated the memory).
+-- Initial contents: mif/colourram.mif (tools/build_roms.sh), the utility
+-- menu entries from $0850.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -41,7 +43,7 @@ begin
       read_during_write_mode_port_a => "NEW_DATA_NO_NBE_READ",
       read_during_write_mode_port_b => "NEW_DATA_NO_NBE_READ",
       power_up_uninitialized => "FALSE",
-      init_file => "UNUSED",
+      init_file => "rtl/port/mif/colourram.mif",
       intended_device_family => "Cyclone V",
       lpm_type => "altsyncram"
       )

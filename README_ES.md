@@ -34,7 +34,9 @@ hay que descomprimirlas antes.
 | Mount SD card | La imagen de la tarjeta SD (la tarjeta interna del MEGA65) |
 | Drive 8 (D81) | Un D81 en la disquetera (unidad 8). Mientras está montado sustituye a la imagen que el MEGA65 tuviera en la unidad 0, como un disco metido en la disquetera de verdad; al desmontarlo la unidad queda vacía. Los ficheros de solo lectura son discos protegidos contra escritura. Necesita que también esté montada la imagen SD. |
 | Aspect ratio, Swap Joysticks | Proporción de pantalla e intercambio de joysticks |
+| CRT scanlines | *MEGA65 setting* deja la emulación CRT del VIC-IV ($D054.5) como la pone el MEGA65 (activada, salvo que se cambie); *Off* quita las scanlines diga lo que diga $D054.5. El MEGA65 solo aplica lo que se guarda en la utilidad de configuración si la SD tiene partición de sistema del MEGA65, y las imágenes hechas con `m65sd.py` no la tienen, así que esta es la forma de quitarlas siempre |
 | Reset | Como el botón de reset |
+| Reset to utility menu | Reset con ALT pulsada 3 s, que en la máquina real es ALT al encenderla: el menú de utilidades (configuración, formateo de la SD, etc.). También vale mantener ALT (o las dos SHIFT) en un reset normal. En el MEGA65 el hipervisor desactiva el menú de utilidades en cuanto arranca el BASIC hasta el siguiente apagado; aquí sigue disponible, porque en MiSTer un reset es lo más parecido a apagar y encender. El menú ofrece *Configure MEGA65* y *Keyboard test* (guardados en la RAM de color, como en el MEGA65; el formateador de la SD no se incluye, para eso está `tools/m65sd.py`). Los programas que usan la RAM de color por encima de 2 KB (texto de 80x50, algunos juegos) los borran hasta que se vuelve a cargar el core |
 
 ### Teclado
 
@@ -52,7 +54,14 @@ hay que descomprimirlas antes.
 | F9 - F14 | F9, F11, F12 |
 | ESC | Impr Pant |
 
-Los números del teclado numérico son el joystick 1.
+Las teclas van por posición, no por lo que pone en ellas. Con un teclado
+español, además: º → ←, ' → +, ¡ → −, ` → @, + → *, Ñ → :, ´ → ;, Ç → =,
+- → /. F2, F4, F6 y F8 son Mayús + F1, F3, F5 y F7, como en el MEGA65.
+
+Teclado numérico: 7, 9, 1 y 3 son arriba, izquierda, abajo y derecha del
+joystick 1, 0 es su disparo y 5 el disparo del joystick 2. **Bloq Num** es
+también HELP y además cambia los cursores entre cursores y joystick 2: si los
+cursores dejan de funcionar, pulsa Bloq Num otra vez.
 
 ### Comandos de disco de BASIC 65
 
@@ -85,13 +94,23 @@ python3 tools/m65sd.py add MEGA65.vhd JUEGO.D81 DEMO.D81          # añadir / re
 python3 tools/m65sd.py rm  MEGA65.vhd DEMO.D81                    # borrar
 python3 tools/m65sd.py get MEGA65.vhd MEGA65.D81                  # sacar un fichero
 python3 tools/m65sd.py footer tarjeta.img                         # para poder abrirla en Windows
+python3 tools/m65sd.py copy grande.vhd MEGA65.vhd --size 2048     # los mismos ficheros en una imagen nueva de 2 GB
 ```
+
+Para reducir una imagen (por ejemplo un volcado de una SD de 8 GB a 2 GB),
+`copy` crea una nueva del tamaño indicado con todos los ficheros de la vieja.
+Cortar el fichero no sirve: la tabla de particiones y la FAT describen el
+tamaño completo y los ficheros pueden estar en cualquier parte. El tamaño que
+se indica es el de los datos; el pie VHD de 512 bytes va detrás (2048 MB dan
+un fichero de 2.147.484.160 bytes). Si la SD de MiSTer está en FAT32 y no en
+exFAT, no pases de 4095 MB.
 
 Se le pueden dar ficheros, carpetas o `.zip` (por ejemplo el zip de una
 versión). Los ficheros se guardan seguidos, que es lo que necesita el MEGA65
 para montar D81, y con nombres 8.3 (los largos se acortan y se avisa). En
-Windows, `tools/windows/` tiene `crear_sd.bat`, `anadir_a_sd.bat` y
-`ver_sd.bat`: se arrastran los ficheros encima y trabajan con el `MEGA65.vhd`
+Windows, `tools/windows/` tiene `crear_sd.bat`, `anadir_a_sd.bat`,
+`ver_sd.bat` y `reducir_sd.bat` (se arrastra encima una imagen grande y deja un
+`MEGA65.vhd` de 2 GB): se arrastran los ficheros encima y trabajan con el `MEGA65.vhd`
 que esté junto a ellos (hace falta Python 3 de python.org). Las imágenes
 llevan además el pie VHD, así que Windows también puede abrirlas con doble
 clic para copiar ficheros a mano.
@@ -124,6 +143,36 @@ rama `mister` del fork [shaeon/mega65-core](https://github.com/shaeon/mega65-cor
 con pequeños cambios pensados para poder subirlos al proyecto original (los
 puertos y parámetros nuevos tienen valores por defecto, así que las placas del
 MEGA65 compilan igual). Más detalles en el [README en inglés](README.md).
+
+## RAM attic: DDR3 o SDRAM
+
+La RAM de expansión ("attic") del MEGA65, en $8000000, va normalmente en la
+DDR3 (`rtl/port/ddr3_attic.vhd`), así que no hace falta placa SDRAM: 64 MB en
+la dirección $30000000 de la DDR3 en la DE10-Nano y en $10000000 en la
+Chameleon96.
+
+También puede ir en la placa SDRAM de MiSTer, con el controlador de SDRAM del
+propio MEGA65 (`rtl/port/sdram_controller.vhd`, a 162 MHz), añadiendo a `MEGA65.qsf`:
+
+```
+set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_SDRAM=1"
+set_global_assignment -name VERILOG_MACRO "MEGA65_SDRAM_READ_WAIT=0"
+```
+
+Con la SDRAM la RAM attic es de 32 MB, que tienen todas las placas SDRAM de
+MiSTer (valen las de 32, 64 y 128 MB). El controlador está ajustado como lo
+hizo Benitoss para la Poseidon y la NeptUNO (commit c1ada0b de Mega65_Altera):
+la SDRAM se inicializa al arrancar (200 µs y ocho refrescos), columnas de 9
+bits, reloj de la SDRAM a 180 grados y la caché de la CPU para la attic
+apagada ($D7FE.2), con $D7FE.4 = 1. A diferencia de su versión, el intervalo
+de refresco se queda en 7,8 µs (8K refrescos cada 64 ms, lo que piden tanto la
+W9825G6KH como la AS4C16M16SA), y A9 va a 0 en los comandos de columna para
+que las placas de 64 y 128 MB no vean un bit de columna suelto.
+
+`MEGA65_SDRAM_READ_WAIT` (0, 1 o 2) añade ciclos de espera entre la orden de
+lectura y el primer dato. 0 es el valor de Benitoss; la placa de MiSTer tiene
+pistas más largas, así que si falla la prueba de la attic prueba con 1 y luego
+con 2 (2 es lo que usan las placas del MEGA65).
 
 ## Chameleon96
 

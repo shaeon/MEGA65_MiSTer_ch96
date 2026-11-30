@@ -28,7 +28,7 @@ module  pll_0002(
 		.phase_shift3("0 ps"),
 		.duty_cycle3(50),
 		.output_clock_frequency4("162.000000 MHz"),
-		.phase_shift4("2623 ps"),
+		.phase_shift4("3086 ps"),
 		.duty_cycle4(50),
 		.output_clock_frequency5("0 MHz"),
 		.phase_shift5("0 ps"),

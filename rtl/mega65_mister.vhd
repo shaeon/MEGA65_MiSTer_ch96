@@ -19,7 +19,9 @@ entity mega65_mister is
     attic_in_ddr3 : integer := 1;
     -- Where the attic RAM goes in the DDR3 (see ddr3_attic.vhd)
     attic_base_mb : integer := 768;    -- $30000000
-    attic_size_log2 : integer := 26    -- 64MB
+    attic_size_log2 : integer := 26;   -- 64MB
+    -- SDRAM only: extra read wait states (0..2, see sdram_controller.vhdl)
+    sdram_read_wait : integer := 0
     );
   port (
     clock27     : in  std_logic;
@@ -34,6 +36,8 @@ entity mega65_mister is
     -- PS/2 keyboard (from hps_io)
     key_up      : in  std_logic;   -- cursor up held (active high)
     key_left    : in  std_logic;   -- cursor left held (active high)
+    no_scanlines : in std_logic;   -- OSD: CRT scan-line emulation off
+    key_alt     : in  std_logic;   -- ALT held (OSD: reset to utility menu)
     ps2_clk     : in  std_logic;
     ps2_data    : in  std_logic;
 
@@ -144,6 +148,12 @@ architecture rtl of mega65_mister is
   signal viciv_attic_data_strobe : std_logic;
   signal sdram_slow_clock : std_logic;
 
+  function bool_sl(b : boolean) return std_logic is
+  begin
+    if b then return '1'; else return '0'; end if;
+  end function;
+  constant sdram_flag : std_logic := bool_sl(attic_in_ddr3 /= 1);
+
   -- Cartridge port (no physical cartridge on MiSTer)
   signal cart_ba, cart_rw, cart_roml, cart_romh, cart_io1, cart_io2 : std_logic;
   signal cart_d : unsigned(7 downto 0);
@@ -237,6 +247,11 @@ begin
 
   attic_sdram: if attic_in_ddr3 /= 1 generate
     sdramctrl0: entity work.sdram_controller
+      generic map (
+        col_bits => 9,               -- 32 MB: every MiSTer SDRAM board
+        init_at_powerup => true,     -- nothing else initialises it here
+        read_wait_states => sdram_read_wait
+        )
       port map (
         pixelclock => pixelclock,
         identical_clocks => sdram_slow_clock,
@@ -359,9 +374,12 @@ begin
                  -- on the Poseidon); reads go through slow_devices instead.
                  -- Software can still turn it on with $D7FE.2.
                  slow_cache_default => '0',
+                 -- $D7FE.4 says where the attic RAM is (as in Benitoss's port)
+                 sdram_default => sdram_flag,
                  -- Blocks with no use on MiSTer (and no room for them)
                  with_monitor => false,
-                 with_overlays => false,
+                 with_overlays => true,
+                 with_matrix_mode => false,
                  with_buffered_uart => false,
                  with_touch => false,
                  with_real_floppy => false)
@@ -440,9 +458,11 @@ begin
       rtc_valid => rtc_valid,
       rtc_bcd => rtc_bcd,
       model_id_override => x"06",
+      palemu_disable => no_scanlines,
       led => machine_led,
       keyleft => key_left,
       keyup => key_up,
+      keyalt => key_alt,
 
       fa_fire  => not joy_a(4),
       fa_up    => not joy_a(3),

@@ -46,8 +46,10 @@ localparam CONF_STR = {
 	"-;",
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"O[3],Swap Joysticks,No,Yes;",
+	"O[4],CRT scanlines,MEGA65 setting,Off;",
 	"-;",
 	"T[0],Reset;",
+	"T[5],Reset to utility menu;",
 	"R[0],Reset and close OSD;",
 	"-;",
 	"V,v",`BUILD_DATE
@@ -155,7 +157,17 @@ hps_io #(.CONF_STR(CONF_STR), .PS2DIV(2000), .VDNUM(2)) hps_io
 ///////////////////////////////////////////////////////////////////////////
 // Reset
 
-wire reset_req = RESET | status[0] | buttons[1] | ~pll_locked;
+wire reset_req = RESET | status[0] | status[5] | buttons[1] | ~pll_locked;
+
+// "Reset to utility menu": the MEGA65 enters the utility menu when ALT is
+// held while hyppo boots (power on on the real machine). Hold ALT for 3 s
+// after the reset.
+reg [26:0] alt_hold = 0;
+always @(posedge cpuclock) begin
+	if (status[5]) alt_hold <= 27'd121_500_000;
+	else if (alt_hold) alt_hold <= alt_hold - 1'd1;
+end
+wire key_alt = |alt_hold;
 reg  [15:0] reset_cnt = '1;
 always @(posedge cpuclock) begin
 	if (reset_req) reset_cnt <= '1;
@@ -250,6 +262,15 @@ localparam ATTIC_DDR3 = 0;
 localparam ATTIC_DDR3 = 1;
 `endif
 
+// With MEGA65_ATTIC_SDRAM: extra SDRAM read wait states (0, 1 or 2).
+// 0 is Benitoss's setting on the Poseidon/NeptUNO; the MiSTer SDRAM board
+// may need more (longer traces), so it can be set to try.
+`ifdef MEGA65_SDRAM_READ_WAIT
+localparam SDRAM_READ_WAIT = `MEGA65_SDRAM_READ_WAIT;
+`else
+localparam SDRAM_READ_WAIT = 0;
+`endif
+
 // Attic RAM window in the DDR3: $30000000, 64MB by default (DE10-Nano, 1GB).
 // Boards with less DDR3 set MEGA65_ATTIC_BASE_MB / MEGA65_ATTIC_SIZE_LOG2
 // (the Chameleon96 uses 64MB at $10000000).
@@ -266,7 +287,8 @@ localparam ATTIC_SIZE_LOG2 = 26;
 
 assign DDRAM_CLK = pixelclock;
 
-mega65_mister #(.attic_in_ddr3(ATTIC_DDR3), .attic_base_mb(ATTIC_BASE_MB), .attic_size_log2(ATTIC_SIZE_LOG2)) mega65
+mega65_mister #(.attic_in_ddr3(ATTIC_DDR3), .attic_base_mb(ATTIC_BASE_MB), .attic_size_log2(ATTIC_SIZE_LOG2),
+               .sdram_read_wait(SDRAM_READ_WAIT)) mega65
 (
 	.clock27(clock27),
 	.cpuclock(cpuclock),
@@ -279,6 +301,8 @@ mega65_mister #(.attic_in_ddr3(ATTIC_DDR3), .attic_base_mb(ATTIC_BASE_MB), .atti
 
 	.key_up(key_up),
 	.key_left(key_left),
+	.no_scanlines(status[4]),
+	.key_alt(key_alt),
 	.ps2_clk(ps2_kbd_clk),
 	.ps2_data(ps2_kbd_data),
 

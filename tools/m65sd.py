@@ -17,6 +17,9 @@ is handled, which is where the MEGA65 looks for its files.
   m65sd.py get IMAGE NAME [DEST]        copy a file out of the image
   m65sd.py footer IMAGE                 add a VHD footer if it is missing,
                                         so Windows can attach the image
+  m65sd.py copy IMAGE NEW [--size MB]   new image (default 512 MB) with all
+                                        the files of IMAGE, e.g. to shrink an
+                                        8 GB card image to 2 GB
 
 Files are always stored in one contiguous block, which the MEGA65 needs to
 mount D81 images. Names must fit 8.3 (they are upper-cased); longer names
@@ -414,6 +417,29 @@ def get(image, name, dest=None):
     raise SystemExit(name + ': not found')
 
 
+def copy(image, new, size_mb):
+    if os.path.exists(new):
+        raise SystemExit(new + ': already exists')
+    v = Volume(image)
+    files, total = [], 0
+    for (n, attr, cl, size, pos, lfn) in v.entries():
+        if attr & 0x18:            # volume label, directories
+            if attr & 0x10:
+                print('  %s: folder, not copied (the MEGA65 uses the root)' % n)
+            continue
+        data = b''.join(v.read(v.cpos(c), v.cbytes) for c in v.chain(cl))[:size] if size else b''
+        files.append((n, data))
+        total += -(-max(size, 1) // 4096) * 4096
+    if total > (size_mb - 16) * 1024 * 1024:
+        raise SystemExit('%d MB of files do not fit in %d MB' % (total >> 20, size_mb))
+    create(new, size_mb, [])
+    w = Volume(new)
+    for n, data in files:
+        w.add_file(n, data)
+        print('  + %-12s %9d bytes' % (n, len(data)))
+    w.flush()
+
+
 def footer(image):
     if has_footer(image):
         print(image + ': already has a VHD footer')
@@ -427,10 +453,13 @@ def footer(image):
 
 
 def main(argv):
-    if len(argv) < 3 or argv[1] not in ('create', 'ls', 'add', 'rm', 'get', 'footer'):
+    if len(argv) < 3 or argv[1] not in ('create', 'ls', 'add', 'rm', 'get', 'footer', 'copy'):
         print(__doc__)
         return 1
     cmd, image, rest = argv[1], argv[2], argv[3:]
+    if image.startswith('-'):
+        print(__doc__)
+        return 1
     if cmd == 'create':
         size = 512
         if '--size' in rest:
@@ -448,6 +477,13 @@ def main(argv):
         get(image, rest[0], rest[1] if len(rest) > 1 else None)
     elif cmd == 'footer':
         footer(image)
+    elif cmd == 'copy':
+        size = 512
+        if '--size' in rest:
+            i = rest.index('--size')
+            size = int(rest[i + 1])
+            del rest[i:i + 2]
+        copy(image, rest[0], size)
     return 0
 
 

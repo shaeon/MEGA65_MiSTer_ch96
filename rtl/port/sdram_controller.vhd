@@ -1,9 +1,11 @@
--- MEGA65 MiSTer port: sdram_controller.vhdl from mega65-core as adapted by
--- Benitoss (github.com/benitoss/Mega65_Altera) for the W9825G6KH SDRAM used on
--- MiSTer SDRAM boards (32MB, 9 column bits, 4K refresh): row/bank/column
--- mapping, 200us init and mode register set at power-up (sdram_prepped='0'),
--- extra refreshes in the init sequence, and read latency for an SDRAM clock
--- that is the phase-shifted clock162m.
+-- MEGA65 MiSTer port: sdram_controller.vhdl from mega65-core, with the
+-- changes Benitoss made for the W9825G6KH in his Altera port
+-- (github.com/benitoss/Mega65_Altera, commit c1ada0b) turned into generics:
+--   col_bits         9 for 32 MB chips (row/bank/column split), with A9 low
+--                    in column commands so 64/128 MB MiSTer boards work too
+--   init_at_powerup  200us, eight refreshes and mode register at power-up
+--   read_wait_states extra read wait states (0 = Benitoss, 2 = MEGA65)
+-- The refresh interval stays at 7.8us (8K refreshes every 64ms).
 library IEEE;
 use IEEE.STD_LOGIC_1164.all;
 use ieee.numeric_std.all;
@@ -12,7 +14,22 @@ use work.debugtools.all;
 use work.cputypes.all;
 
 entity sdram_controller is
-  generic (in_simulation : in boolean := false);
+  generic (in_simulation : in boolean := false;
+           -- Column address bits of the SDRAM chip: 10 for the 64 MB parts
+           -- of the MEGA65 (IS42S16320F), 9 for 32 MB parts (W9825G6KH,
+           -- AS4C16M16SA, the MiSTer SDRAM board). With 9 the attic RAM is
+           -- 32 MB and A9 stays at 0 in column commands, so a bigger chip
+           -- (MiSTer 64/128 MB boards) works too, using its first 32 MB.
+           col_bits : integer range 9 to 10 := 9;
+           -- Run the SDRAM init sequence at power up. The MEGA65 boards
+           -- leave it to a write to the non-RAM area.
+           init_at_powerup : boolean := true;
+           -- Wait states between READ and the first data word on top of the
+           -- minimum (CAS latency 3, data latched on clock162r): 2 is the
+           -- MEGA65 boards (READ_WAIT_2 and READ_WAIT_4), 0 is Benitoss's
+           -- Poseidon/NeptUNO port (W9825G6KH, SDRAM clock at 180 degrees).
+           -- It depends on the board delays, so it can be tried out.
+           read_wait_states : integer range 0 to 2 := 0);
   port (pixelclock : in std_logic;      -- For slow devices bus interface is
         -- actually on pixelclock to reduce latencies
         -- Also pixelclock is the natural clock speed we apply to the HyperRAM.
@@ -22,16 +39,16 @@ entity sdram_controller is
 
         identical_clocks : in std_logic;
 
-        -- Option to ignore 200usec initialisation sequence for SDRAM (to
+        -- Option to ignore 100usec initialisation sequence for SDRAM (to
         -- speed up simulation)
-        enforce_200us_delay : in boolean := true;
+        enforce_100us_delay : in boolean := true;
 
         -- Simple counter for number of requests received
         request_counter : out std_logic := '0';
 
         read_request  : in std_logic;
         write_request : in std_logic;
-        address       : in unsigned(26 downto 0);  
+        address       : in unsigned(26 downto 0);
         wdata         : in unsigned(7 downto 0);
 
         -- Optional 16-bit interface (for Amiga core use)
@@ -69,9 +86,9 @@ entity sdram_controller is
         viciv_data_out       : out unsigned(7 downto 0)  := x"00";
         viciv_data_strobe    : out std_logic             := '0';
 
-        -- SDRAM interface (W9825G6KH-6: 256Mb = 16M x 16bit)
-        sdram_a     : out   unsigned(12 downto 0);  -- 13-bit address bus (same as IS42S16320F)
-        sdram_ba    : out   unsigned(1 downto 0);   -- 2-bit bank address
+        -- SDRAM interface (e.g. AS4C16M16SA-6TCN, IS42S16400F, etc.)
+        sdram_a     : out   unsigned(12 downto 0);
+        sdram_ba    : out   unsigned(1 downto 0);
         sdram_dq    : inout unsigned(15 downto 0);
         sdram_cke   : out   std_logic := '1';
         sdram_cs_n  : out   std_logic := '0';
@@ -86,14 +103,21 @@ end sdram_controller;
 
 architecture tacoma_narrows of sdram_controller is
 
+  function prepped_at_powerup(init : boolean) return std_logic is
+  begin
+    if init then return '0'; else return '1'; end if;
+  end function;
+
   signal last_data_ready_toggle : std_logic := '0';
 
   -- XXX Don't configure SDRAM by default, while I debug why it sometimes
   -- powers up in wrong state.
-  signal sdram_prepped         : std_logic             := '0';
-  -- The SDRAM requires a 200us setup time
-  signal sdram_200us_countdown : integer               := 32_400;
-  signal sdram_do_init         : std_logic             := '1';
+  signal sdram_prepped         : std_logic             := prepped_at_powerup(init_at_powerup);
+  -- The SDRAM requires a 100us setup time
+  -- (200us and eight refreshes: what the W9825G6KH and AS4C16M16SA ask for)
+  signal sdram_100us_countdown : integer               := 32_400;
+  -- (with init_at_powerup it starts once the 200us have passed)
+  signal sdram_do_init         : std_logic             := prepped_at_powerup(init_at_powerup);
   signal sdram_init_phase      : integer range 0 to 63 := 0;
 
   type sdram_cmd_t is (CMD_NOP, CMD_SET_MODE_REG,
@@ -133,9 +157,9 @@ architecture tacoma_narrows of sdram_controller is
                          ACTIVATE_WAIT_1,
                          ACTIVATE_WAIT_2,
                          READ_WAIT,
---                         READ_WAIT_2,
+                         READ_WAIT_2,
                          READ_WAIT_3,
---                         READ_WAIT_4,
+                         READ_WAIT_4,
                          READ_0,
                          READ_1,
                          READ_2,
@@ -190,18 +214,25 @@ architecture tacoma_narrows of sdram_controller is
   signal cache_line_next_address             : unsigned(26 downto 3);
   signal silent_read                         : std_logic := '0';
 
-  -- W9825G6KH-6 has 4K refresh cycles every 64ms (compared to 8K for IS42S16320F)
-  -- ie one every 15.625 usec  
+  -- 8K refreshes required every 64ms.
+  -- ie one every 7.812 usec
   -- We have 162 clock cycles per usec, so one refresh every
-  -- 2,531 cycles is required. (CHANGED from 1,265)
-  constant refresh_interval    : integer   := 2531;  -- CHANGED: Doubled interval for W9825G6KH-6
+  -- 1,265 cycles is required.
+  constant refresh_interval    : integer   := 1265;
   signal refresh_due           : std_logic := '0';
   signal refresh_due_countdown : integer   := refresh_interval - 1;
 
   signal read_complete_strobe : std_logic              := '0';
   signal read_publish_strobe  : std_logic              := '0';
   signal active_row           : std_logic              := '0';
-  signal active_row_addr      : unsigned(24 downto 10) := (others => '0');  -- CHANGED: Adjusted for W9825G6KH-6 row addressing
+  signal active_row_addr      : unsigned(25 downto 10) := (others => '0');
+
+  -- Address split: column = latched_addr(col_bits downto 1), then row
+  -- (13 bits), then bank (2 bits)
+  constant ROW_LO  : integer := col_bits + 1;
+  constant ROW_HI  : integer := col_bits + 13;
+  constant BANK_LO : integer := col_bits + 14;
+  constant BANK_HI : integer := col_bits + 15;
 
   signal resets : unsigned(7 downto 0) := x"00";
 
@@ -332,7 +363,7 @@ begin
       end case;
 
       case latched_addr(7 downto 0) is
-        -- "SDRAM" at $C000000 (but with reduced address space)
+        -- "SDRAM" at $C000000
         when x"00" =>
           nonram_val <= x"53";
         when x"01" =>
@@ -442,17 +473,17 @@ begin
         prev_current_cache_line_next_toggle <= next_toggle_drive;
       end if;
 
-      -- Manage the 200usec SDRAM initialisation delay, if enabled
-      if sdram_200us_countdown /= 0 then
-        sdram_200us_countdown <= sdram_200us_countdown - 1;
+      -- Manage the 100usec SDRAM initialisation delay, if enabled
+      if sdram_100us_countdown /= 0 then
+        sdram_100us_countdown <= sdram_100us_countdown - 1;
       end if;
-      if sdram_200us_countdown = 1 then
-        report "SDRAM: Starting init sequence after 200usec delay";
+      if sdram_100us_countdown = 1 then
+        report "SDRAM: Starting init sequence after 100usec delay";
         sdram_do_init <= not sdram_prepped;
       end if;
-      if enforce_200us_delay = false then
+      if enforce_100us_delay = false then
         if sdram_prepped = '0' then
-          report "SDRAM: Skipping 200usec init delay";
+          report "SDRAM: Skipping 100usec init delay";
         end if;
         sdram_do_init <= not sdram_prepped;
       end if;
@@ -475,12 +506,15 @@ begin
         sdram_a(9)            <= '1';
         -- Normal mode of operation
         sdram_a(8 downto 7)   <= (others => '0');
-        -- CAS latency = 3, for 167MHz operation (W9825G6KH-6 supports 166MHz)
+        -- CAS latency = 3, for 167MHz operation (what we do)
         sdram_a(6 downto 4)   <= to_unsigned(3, 3);
         -- Non-interleaved burst order
         sdram_a(3)            <= '0';
         -- Read burst length = 4 x 16 bit words = 8 bytes
         sdram_a(2 downto 0)   <= to_unsigned(2, 3);
+        -- XXX DEBUG: read 8 x words so that we can check if missing bits is
+        -- due to first word of burst or not.
+--        sdram_a(2 downto 0)   <= to_unsigned(3, 3);
 
         -- Emit the sequence of commands
         -- MUST BE DONE AFTER SETTING sdram_a
@@ -546,16 +580,16 @@ begin
                     & " = %" & to_string(std_logic_vector(latched_addr));
                   -- If no active row, then activate one
                   sdram_emit_command(CMD_ACTIVATE_ROW);
-                  sdram_ba    <= latched_addr(24 downto 23);  -- CHANGED: Bank address bits for W9825G6KH-6
-                  sdram_a     <= latched_addr(22 downto 10);  -- CHANGED: Row address bits for W9825G6KH-6  
+                  sdram_ba    <= latched_addr(BANK_HI downto BANK_LO);
+                  sdram_a     <= latched_addr(ROW_HI downto ROW_LO);
                   sdram_state <= ACTIVATE_WAIT;
-                elsif latched_addr(24 downto 10) /= active_row_addr(24 downto 10) then  -- CHANGED: Row comparison bits
+                elsif latched_addr(BANK_HI downto ROW_LO) /= active_row_addr(BANK_HI downto ROW_LO) then
                   report "ACTIVATEROW: Closing old row before opening new one required for read or write";
                   -- Different row activated
                   -- Precharge row, then activate the correct row
                   sdram_emit_command(CMD_PRECHARGE);
-                  sdram_ba    <= latched_addr(24 downto 23);  -- CHANGED: Bank address bits
-                  sdram_a     <= latched_addr(22 downto 10);  -- CHANGED: Row address bits
+                  sdram_ba    <= latched_addr(BANK_HI downto BANK_LO);
+                  sdram_a     <= latched_addr(ROW_HI downto ROW_LO);
                   sdram_state <= CLOSE_AND_SWITCH_ROW;
                 else
                   -- Correct row already activated
@@ -569,7 +603,8 @@ begin
                     sdram_a(12)         <= '0';
                     sdram_a(11)         <= '0';
                     sdram_a(10)         <= '0';  -- Disable auto precharge
-                    sdram_a(8 downto 2) <= latched_addr(9 downto 3);  -- MODIFIED: was (10 downto 3)
+                    sdram_a(9) <= '0';
+                    sdram_a(col_bits - 1 downto 2) <= latched_addr(col_bits downto 3);
                     sdram_a(1 downto 0) <= "00";
                     sdram_state         <= READ_WAIT;
                     sdram_dqml          <= '0'; sdram_dqmh <= '0';
@@ -621,8 +656,8 @@ begin
           when CLOSE_AND_SWITCH_ROW_4 =>
             -- Now open the new row
             sdram_emit_command(CMD_ACTIVATE_ROW);
-            sdram_ba <= latched_addr(24 downto 23);
-            sdram_a  <= latched_addr(22 downto 10);  -- MODIFIED: was (23 downto 11)
+            sdram_ba <= latched_addr(BANK_HI downto BANK_LO);
+            sdram_a  <= latched_addr(ROW_HI downto ROW_LO);
           when ACTIVATE_WAIT =>
             sdram_emit_command(CMD_NOP);
           when ACTIVATE_WAIT_1 =>
@@ -639,7 +674,7 @@ begin
           when ACTIVATE_WAIT_2 =>
             sdram_emit_command(CMD_NOP);
             active_row                    <= '1';
-            active_row_addr(24 downto 10) <= latched_addr(24 downto 10);  -- MODIFIED: was (25 downto 11)
+            active_row_addr(BANK_HI downto ROW_LO) <= latched_addr(BANK_HI downto ROW_LO);
             if read_latched = '1' then
               report "SDRAM: Issuing READ command after ROW_ACTIVATE";
               sdram_emit_command(CMD_READ);
@@ -649,7 +684,8 @@ begin
               sdram_a(12)         <= '0';
               sdram_a(11)         <= '0';
               sdram_a(10)         <= '0';  -- Disable auto precharge
-              sdram_a(8 downto 2) <= latched_addr(9 downto 3);  -- MODIFIED: was (10 downto 3)
+              sdram_a(9) <= '0';
+                    sdram_a(col_bits - 1 downto 2) <= latched_addr(col_bits downto 3);
               sdram_a(1 downto 0) <= "00";
               sdram_state         <= READ_WAIT;
               sdram_dqml          <= '0'; sdram_dqmh <= '0';
@@ -663,20 +699,23 @@ begin
             sdram_dq_oe_n             <= (others => '0');
           when READ_WAIT =>
             read_jobs  <= read_jobs + 1;
+            if read_wait_states = 0 then
+              sdram_state <= READ_WAIT_3;
+            end if;
             sdram_dqml <= '0'; sdram_dqmh <= '0';
             sdram_emit_command(CMD_NOP);
---          when READ_WAIT_2 =>
---            sdram_dqml <= '0'; sdram_dqmh <= '0';
---            sdram_emit_command(CMD_NOP);
+          when READ_WAIT_2 =>
+            sdram_dqml <= '0'; sdram_dqmh <= '0';
+            sdram_emit_command(CMD_NOP);
           when READ_WAIT_3 =>
-            if identical_clocks='1' then
+            if identical_clocks='1' or read_wait_states < 2 then
               sdram_state <= READ_0;
             end if;
             sdram_dqml <= '0'; sdram_dqmh <= '0';
             sdram_emit_command(CMD_NOP);
---          when READ_WAIT_4 =>
---            sdram_dqml <= '0'; sdram_dqmh <= '0';
---            sdram_emit_command(CMD_NOP);
+          when READ_WAIT_4 =>
+            sdram_dqml <= '0'; sdram_dqmh <= '0';
+            sdram_emit_command(CMD_NOP);
           when READ_0 =>
             sdram_dqml <= '0'; sdram_dqmh <= '0';
             sdram_emit_command(CMD_NOP);
@@ -707,8 +746,9 @@ begin
             sdram_a(12)         <= '0';
             sdram_a(11)         <= '0';
             sdram_a(10)         <= '0';  -- Disable auto precharge
-            sdram_a(8 downto 0) <= latched_addr(9 downto 1);  -- MODIFIED: was (10 downto 1)
-				
+            sdram_a(9) <= '0';
+            sdram_a(col_bits - 1 downto 0) <= latched_addr(col_bits downto 1);
+
             sdram_dq_out(7 downto 0)  <= wdata_latched;
             sdram_dq_out(15 downto 8) <= wdata_hi_latched;
             sdram_dq_oe_n             <= (others => '0');
@@ -748,9 +788,10 @@ begin
             sdram_state <= IDLE;
           when others =>
             sdram_emit_command(CMD_NOP);
-        end case;					
+        end case;
       end if;
-	end if;
+
+    end if;
   end process;
+
 end tacoma_narrows;
-					
