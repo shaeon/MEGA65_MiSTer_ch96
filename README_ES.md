@@ -36,7 +36,7 @@ hay que descomprimirlas antes.
 | Aspect ratio, Swap Joysticks | Proporción de pantalla e intercambio de joysticks |
 | CRT scanlines | *MEGA65 setting* deja la emulación CRT del VIC-IV ($D054.5) como la pone el MEGA65 (activada, salvo que se cambie); *Off* quita las scanlines diga lo que diga $D054.5. El MEGA65 solo aplica lo que se guarda en la utilidad de configuración si la SD tiene partición de sistema del MEGA65, y las imágenes hechas con `m65sd.py` no la tienen, así que esta es la forma de quitarlas siempre |
 | Reset | Como el botón de reset |
-| Reset to utility menu | Reset con ALT pulsada 3 s, que en la máquina real es ALT al encenderla: el menú de utilidades (configuración, formateo de la SD, etc.). También vale mantener ALT (o las dos SHIFT) en un reset normal. En el MEGA65 el hipervisor desactiva el menú de utilidades en cuanto arranca el BASIC hasta el siguiente apagado; aquí sigue disponible, porque en MiSTer un reset es lo más parecido a apagar y encender. El menú ofrece *Configure MEGA65* y *Keyboard test* (guardados en la RAM de color, como en el MEGA65; el formateador de la SD no se incluye, para eso está `tools/m65sd.py`). Los programas que usan la RAM de color por encima de 2 KB (texto de 80x50, algunos juegos) los borran hasta que se vuelve a cargar el core |
+| Reset to utility menu | Reset con ALT pulsada 3 s, que en la máquina real es ALT al encenderla: el menú de utilidades (configuración, formateo de la SD, etc.). También vale mantener ALT (o las dos SHIFT) en un reset normal. En el MEGA65 el hipervisor desactiva el menú de utilidades en cuanto arranca el BASIC hasta el siguiente apagado; aquí sigue disponible, porque en MiSTer un reset es lo más parecido a apagar y encender. El menú ofrece *Configure MEGA65* y *Keyboard test* (guardados en la RAM de color, como en el MEGA65; el formateador de la SD no se incluye, para eso está `tools/m65sd.py`). La ROM, el BASIC 65 (texto de 80x50) y muchos programas pisan esa zona, así que el hipervisor guarda una copia en la RAM attic ($8FF0800, en el primer arranque tras cargar el core) y la repone al entrar en el menú de utilidades |
 
 ### Teclado
 
@@ -46,13 +46,13 @@ hay que descomprimirlas antes.
 | RESTORE | Re Pág (mantenerla ~1 s abre el Freezer) |
 | C= / MEGA | Tecla Windows |
 | ALT | Alt |
-| NO SCROLL | Bloq Despl |
+| NO SCROLL | Fin (Bloq Despl lo usa MiSTer) |
 | HELP | Pausa |
 | CLR/HOME | Inicio |
 | £ | Insert |
 | ↑ | Supr |
-| F9 - F14 | F9, F11, F12 |
-| ESC | Impr Pant |
+| F9 - F14 | F9, F11, F10 (F12 abre el OSD) |
+| ESC | Av Pág (Impr Pant la usa MiSTer para las capturas) |
 
 Las teclas van por posición, no por lo que pone en ellas. Con un teclado
 español, además: º → ←, ' → +, ¡ → −, ` → @, + → *, Ñ → :, ´ → ;, Ç → =,
@@ -126,6 +126,16 @@ DLOAD "ATTICTEST"
 RUN
 ```
 
+`tools/atticben/ATTICBEN.D81` tiene `ATTICBEN`, que mide el tiempo por acceso
+(ns, con el bucle) leyendo seguido, cada 8 bytes, cada 64 bytes, al azar por
+4 MB y escribiendo, en la chip RAM (como referencia) y en la attic, y muestra
+qué controlador lleva el core (`DDR3R` o `SDRAM`):
+
+```
+DLOAD "ATTICBEN"
+RUN
+```
+
 ## Compilar
 
 ```
@@ -151,18 +161,36 @@ DDR3 (`rtl/port/ddr3_attic.vhd`), así que no hace falta placa SDRAM: 64 MB en
 la dirección $30000000 de la DDR3 en la DE10-Nano y en $10000000 en la
 Chameleon96.
 
+El controlador de la DDR3 va a 81 MHz (el reloj de `slow_devices`). Una
+lectura que no está en la caché trae de una vez el bloque de 64 bytes que la
+rodea con una ráfaga de la DDR3 (8 palabras, más o menos lo que cuesta una
+sola) a una caché de bloques de 1 KB, y contesta en cuanto llega la palabra
+pedida; si llega otro fallo mientras aún entra el resto del bloque, su ráfaga
+se pide en ese momento. Las escrituras van a la DDR3 y actualizan también la
+caché. Las lecturas seguidas (DMA, datos de música) van unas tres veces más
+rápido que con una lectura de la DDR3 por acceso. `MEGA65_DDR3_162=1` pone el
+controlador a 162 MHz (experimental: un 10-20 % menos por acceso en
+simulación; Quartus necesita `set_global_assignment -name SEED 2` para cumplir
+tiempos).
+
 También puede ir en la placa SDRAM de MiSTer, con el controlador de SDRAM del
-propio MEGA65 (`rtl/port/sdram_controller.vhd`, a 162 MHz), añadiendo a `MEGA65.qsf`:
+propio MEGA65 (`rtl/port/sdram_controller.vhd`), añadiendo a `MEGA65.qsf`:
 
 ```
 set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_SDRAM=1"
-set_global_assignment -name VERILOG_MACRO "MEGA65_SDRAM_READ_WAIT=0"
 ```
+
+La SDRAM va a 81 MHz, el reloj de `slow_devices` (las placas del MEGA65 usan
+162 MHz, pero muchas placas SDRAM de MiSTer fallan por encima de 120-130 MHz);
+`MEGA65_SDRAM_162=1` la pone a 162 MHz. Dos arreglos en el controlador: una
+petición que llegaba justo después de un refresco, o en el mismo ciclo que la
+precarga de una línea, se podía perder (y una lectura perdida deja colgada la
+CPU).
 
 Con la SDRAM la RAM attic es de 32 MB, que tienen todas las placas SDRAM de
 MiSTer (valen las de 32, 64 y 128 MB). El controlador está ajustado como lo
 hizo Benitoss para la Poseidon y la NeptUNO (commit c1ada0b de Mega65_Altera):
-la SDRAM se inicializa al arrancar (200 µs y ocho refrescos), columnas de 9
+la SDRAM se inicializa al arrancar (200 µs a 162 MHz, 400 a 81, y ocho refrescos), columnas de 9
 bits, reloj de la SDRAM a 180 grados y la caché de la CPU para la attic
 apagada ($D7FE.2), con $D7FE.4 = 1. A diferencia de su versión, el intervalo
 de refresco se queda en 7,8 µs (8K refrescos cada 64 ms, lo que piden tanto la

@@ -265,6 +265,23 @@ localparam ATTIC_DDR3 = 1;
 // With MEGA65_ATTIC_SDRAM: extra SDRAM read wait states (0, 1 or 2).
 // 0 is Benitoss's setting on the Poseidon/NeptUNO; the MiSTer SDRAM board
 // may need more (longer traces), so it can be set to try.
+// With MEGA65_ATTIC_SDRAM: the SDRAM runs at 81 MHz; define MEGA65_SDRAM_162
+// to run it at 162 MHz as on the MEGA65 boards (many MiSTer SDRAM boards are
+// not reliable above 120-130 MHz).
+// DDR3 attic: define MEGA65_DDR3_162 to run its controller (and DDRAM_CLK)
+// at 162 MHz instead of 81 MHz.
+`ifdef MEGA65_DDR3_162
+localparam DDR3_FAST = 1;
+`else
+localparam DDR3_FAST = 0;
+`endif
+
+`ifdef MEGA65_SDRAM_162
+localparam SDRAM_FAST = 1;
+`else
+localparam SDRAM_FAST = 0;
+`endif
+
 `ifdef MEGA65_SDRAM_READ_WAIT
 localparam SDRAM_READ_WAIT = `MEGA65_SDRAM_READ_WAIT;
 `else
@@ -285,10 +302,10 @@ localparam ATTIC_SIZE_LOG2 = `MEGA65_ATTIC_SIZE_LOG2;
 localparam ATTIC_SIZE_LOG2 = 26;
 `endif
 
-assign DDRAM_CLK = pixelclock;
+assign DDRAM_CLK = DDR3_FAST ? clock162 : pixelclock;
 
 mega65_mister #(.attic_in_ddr3(ATTIC_DDR3), .attic_base_mb(ATTIC_BASE_MB), .attic_size_log2(ATTIC_SIZE_LOG2),
-               .sdram_read_wait(SDRAM_READ_WAIT)) mega65
+               .sdram_read_wait(SDRAM_READ_WAIT), .sdram_fast(SDRAM_FAST), .ddr3_fast(DDR3_FAST)) mega65
 (
 	.clock27(clock27),
 	.cpuclock(cpuclock),
@@ -366,9 +383,11 @@ end
 assign LED_USER  = |rst_led_cnt;
 assign LED_POWER = {1'b1, pal50};
 
-// SDRAM clock: the phase-shifted 162 MHz clock (clock162m, also used by the
-// controller to register read data), forwarded through a DDR output register,
-// as in Benitoss's Altera port.
+// SDRAM clock, forwarded through a DDR output register as in Benitoss's
+// Altera port: the phase-shifted 162 MHz clock (clock162m, also used by the
+// controller to register read data), or pixelclock (81 MHz) inverted, i.e. at
+// 180 degrees too (read data is registered on its falling edge).
+wire sdram_clk_out = SDRAM_FAST ? clock162m : pixelclock;
 altddio_out
 #(
 	.extend_oe_disable("OFF"),
@@ -382,9 +401,9 @@ altddio_out
 )
 sdramclk_ddr
 (
-	.datain_h(1'b1),
-	.datain_l(1'b0),
-	.outclock(clock162m),
+	.datain_h(SDRAM_FAST ? 1'b1 : 1'b0),
+	.datain_l(SDRAM_FAST ? 1'b0 : 1'b1),
+	.outclock(sdram_clk_out),
 	.dataout(SDRAM_CLK),
 	.aclr(1'b0),
 	.aset(1'b0),

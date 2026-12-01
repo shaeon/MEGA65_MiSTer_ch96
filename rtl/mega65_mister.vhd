@@ -21,7 +21,15 @@ entity mega65_mister is
     attic_base_mb : integer := 768;    -- $30000000
     attic_size_log2 : integer := 26;   -- 64MB
     -- SDRAM only: extra read wait states (0..2, see sdram_controller.vhdl)
-    sdram_read_wait : integer := 0
+    sdram_read_wait : integer := 0;
+    -- SDRAM only: 0 runs the SDRAM at 81 MHz (pixelclock, the clock of
+    -- slow_devices; safe for every MiSTer SDRAM board), 1 at 162 MHz as on
+    -- the MEGA65 boards (too fast for many MiSTer boards)
+    sdram_fast : integer := 0;
+    -- DDR3 only: 1 runs the attic controller at 162 MHz (clock162, also
+    -- DDRAM_CLK) instead of 81 MHz (pixelclock). slow_devices stays at 81:
+    -- its requests last two 162 MHz cycles and are latched once.
+    ddr3_fast : integer := 0
     );
   port (
     clock27     : in  std_logic;
@@ -147,6 +155,11 @@ architecture rtl of mega65_mister is
   signal viciv_attic_data : unsigned(7 downto 0);
   signal viciv_attic_data_strobe : std_logic;
   signal sdram_slow_clock : std_logic;
+  signal pixelclock_n : std_logic;
+  signal sdram_clk  : std_logic;
+  signal sdram_clkr : std_logic;
+  signal sdram_identical : std_logic;
+  signal ddr3_clk : std_logic;
 
   function bool_sl(b : boolean) return std_logic is
   begin
@@ -193,13 +206,15 @@ begin
   led <= portp(4);
 
   attic_ddr3: if attic_in_ddr3 = 1 generate
+    ddr3_clk <= clock162 when ddr3_fast /= 0 else pixelclock;
     ddr3ctrl0: entity work.ddr3_attic
       generic map (
         base_mb => attic_base_mb,
-        size_log2 => attic_size_log2
+        size_log2 => attic_size_log2,
+        fast => ddr3_fast /= 0
         )
       port map (
-        clk => pixelclock,
+        clk => ddr3_clk,
         reset => '0',
 
         address => expansionram_address,
@@ -246,17 +261,34 @@ begin
   end generate;
 
   attic_sdram: if attic_in_ddr3 /= 1 generate
+    -- SDRAM clock: 162 MHz (clock162, read data on clock162m at 180
+    -- degrees) or 81 MHz (pixelclock, read data on its falling edge). The
+    -- SDRAM_CLK pin gets the same 180 degree clock (MEGA65.sv).
+    sdram_clocks_fast: if sdram_fast /= 0 generate
+      sdram_clk  <= clock162;
+      sdram_clkr <= clock162m;
+      sdram_identical <= sdram_slow_clock;
+    end generate;
+    sdram_clocks_slow: if sdram_fast = 0 generate
+      pixelclock_n <= not pixelclock;
+      sdram_clk  <= pixelclock;
+      sdram_clkr <= pixelclock_n;
+      -- same clock as the slow_devices side
+      sdram_identical <= '1';
+    end generate;
+
     sdramctrl0: entity work.sdram_controller
       generic map (
         col_bits => 9,               -- 32 MB: every MiSTer SDRAM board
         init_at_powerup => true,     -- nothing else initialises it here
-        read_wait_states => sdram_read_wait
+        read_wait_states => sdram_read_wait,
+        refresh_interval => 1265 - 633 * (1 - sdram_fast)
         )
       port map (
         pixelclock => pixelclock,
-        identical_clocks => sdram_slow_clock,
-        clock162 => clock162,
-        clock162r => clock162m,
+        identical_clocks => sdram_identical,
+        clock162 => sdram_clk,
+        clock162r => sdram_clkr,
 
         viciv_addr => hyper_addr,
         viciv_request_toggle => hyper_request_toggle,

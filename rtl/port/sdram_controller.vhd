@@ -29,7 +29,10 @@ entity sdram_controller is
            -- MEGA65 boards (READ_WAIT_2 and READ_WAIT_4), 0 is Benitoss's
            -- Poseidon/NeptUNO port (W9825G6KH, SDRAM clock at 180 degrees).
            -- It depends on the board delays, so it can be tried out.
-           read_wait_states : integer range 0 to 2 := 0);
+           read_wait_states : integer range 0 to 2 := 0;
+           -- Clock cycles between refreshes (one every 7.8us, 8K per 64ms):
+           -- 1265 with clock162 at 162 MHz, 632 at 81 MHz.
+           refresh_interval : integer := 1265);
   port (pixelclock : in std_logic;      -- For slow devices bus interface is
         -- actually on pixelclock to reduce latencies
         -- Also pixelclock is the natural clock speed we apply to the HyperRAM.
@@ -190,6 +193,11 @@ architecture tacoma_narrows of sdram_controller is
   signal rdata_hi_buf     : unsigned(7 downto 0);
   signal read_latched     : std_logic := '0';
   signal write_latched    : std_logic := '0';
+  -- busy_int is what the state machine says; the busy output also covers a
+  -- request that is latched but not started yet (after a refresh the state
+  -- machine drops busy_int before it picks up the latched request, and a
+  -- second request then would be lost).
+  signal busy_int         : std_logic := '1';
   signal wdata_latched    : unsigned(7 downto 0);
   signal wdata_hi_latched : unsigned(7 downto 0);
   signal latched_wen_lo   : std_logic := '0';
@@ -216,9 +224,7 @@ architecture tacoma_narrows of sdram_controller is
 
   -- 8K refreshes required every 64ms.
   -- ie one every 7.812 usec
-  -- We have 162 clock cycles per usec, so one refresh every
-  -- 1,265 cycles is required.
-  constant refresh_interval    : integer   := 1265;
+  -- refresh_interval (generic) is that in clock162 cycles.
   signal refresh_due           : std_logic := '0';
   signal refresh_due_countdown : integer   := refresh_interval - 1;
 
@@ -245,6 +251,15 @@ architecture tacoma_narrows of sdram_controller is
   attribute iob of sdram_dq_latched : signal is "true";
 
 begin
+
+  -- Also busy when a prefetch toggle is about to be latched: slow_devices
+  -- starts a request one clock after it sees busy low, and if a prefetch
+  -- were latched on that same clock the request would be dropped (with the
+  -- SDRAM on 162 MHz the request lasts two of its clocks and is usually
+  -- caught on the second one; on 81 MHz it is not).
+  busy <= busy_int or read_latched or write_latched
+          or (prev_toggle_drive xor prev_current_cache_line_prev_toggle)
+          or (next_toggle_drive xor prev_current_cache_line_next_toggle);
 
   sdram_dq_gen : for i in sdram_dq'range generate
      sdram_dq(i) <= sdram_dq_out(i) when sdram_dq_oe_n(i) = '0' else 'Z';
@@ -389,7 +404,7 @@ begin
       if read_request = '1' and write_request = '0' and write_latched = '0' and read_latched = '0' then
         report "Latching read request for $" & to_hexstring(address);
         report "BUSY: Asserting busy";
-        busy         <= '1';
+        busy_int         <= '1';
         read_latched <= '1';
         latched_addr <= address;
         silent_read  <= '0';
@@ -397,7 +412,7 @@ begin
       if read_request = '0' and write_request = '1' and write_latched = '0' and read_latched = '0' then
         report "Latching write request";
         report "BUSY: Asserting busy";
-        busy          <= '1';
+        busy_int          <= '1';
         write_latched <= '1';
         latched_addr  <= address;
         wdata_latched <= wdata;
@@ -425,7 +440,7 @@ begin
           data_ready_toggle      <= not last_data_ready_toggle;
           last_data_ready_toggle <= not last_data_ready_toggle;
           report "BUSY: Clearing busy via read_publish_strobe";
-          busy                   <= '0';
+          busy_int                   <= '0';
         end if;
       end if;
       if read_complete_strobe = '1' then
@@ -452,7 +467,7 @@ begin
         report "prev_toggle_drive = " & std_logic'image(prev_toggle_drive) & ", "
           & "prev_current_cache_line_prev_toggle = " & std_logic'image(prev_current_cache_line_prev_toggle);
         report "BUSY: Asserting busy";
-        busy                                <= '1';
+        busy_int                                <= '1';
         read_latched                        <= '1';
         latched_addr(26 downto 3)           <= cache_line_prev_address;
         latched_addr(2 downto 0)            <= "000";
@@ -465,7 +480,7 @@ begin
         -- Read next cache line
         report "Latching read or write request for next cache line";
         report "BUSY: Asserting busy";
-        busy                                <= '1';
+        busy_int                                <= '1';
         read_latched                        <= '1';
         latched_addr(26 downto 3)           <= cache_line_next_address;
         latched_addr(2 downto 0)            <= "000";
@@ -525,7 +540,7 @@ begin
         if sdram_init_phase = 31 then
           sdram_prepped <= '1';
           report "BUSY: Clearing busy";
-          busy          <= '0';
+          busy_int          <= '0';
           report "SDRAM: Clearing BUSY at end of initialisation sequence";
         elsif sdram_init_phase /= 0 then
           sdram_init_phase <= sdram_init_phase + 1;
@@ -543,13 +558,13 @@ begin
               sdram_emit_command(CMD_AUTO_REFRESH);
               sdram_state <= REFRESH_1;
               report "BUSY: Asserting busy";
-              busy        <= '1';
+              busy_int        <= '1';
             elsif refresh_due = '1' and active_row = '1' then
               report "REFRESH is DUE (a row is open, so precharging first)";
               sdram_emit_command(CMD_PRECHARGE);
               sdram_state <= CLOSE_FOR_REFRESH;
               report "BUSY: Asserting busy";
-              busy        <= '1';
+              busy_int        <= '1';
             elsif read_latched = '1' or write_latched = '1' then
               if latched_addr(26) = '1' then
                 report "NONRAMACCESS: Non-RAM access detected";
@@ -642,7 +657,7 @@ begin
             data_ready_toggle       <= not last_data_ready_toggle;
             last_data_ready_toggle       <= not last_data_ready_toggle;
             report "BUSY: Clearing after non-ram read";
-            busy <= '0';
+            busy_int <= '0';
             rdata                     <= nonram_val;
             rdata_hi                  <= nonram_val;
             sdram_state               <= IDLE;
@@ -739,7 +754,7 @@ begin
             read_complete_strobe     <= '1';
             read_latched             <= '0';
             report "BUSY: Clearing after read";
-            busy                     <= '0';
+            busy_int                     <= '0';
             sdram_state              <= IDLE;
           when WRITE_1 =>
             sdram_emit_command(CMD_WRITE);
@@ -760,7 +775,7 @@ begin
             -- Immediately complete write request if the correct row is
             -- already open
             report "BUSY: Clearing after non-ram read";
-            busy          <= '0';
+            busy_int          <= '0';
             write_latched <= '0';
           when WRITE_2 =>
             sdram_dq_out(7 downto 0)  <= wdata_latched;
@@ -784,7 +799,7 @@ begin
           when REFRESH_9 =>
             sdram_emit_command(CMD_NOP);
             report "BUSY: Clearing BUSY after refresh";
-            busy        <= '0';
+            busy_int        <= '0';
             sdram_state <= IDLE;
           when others =>
             sdram_emit_command(CMD_NOP);

@@ -36,7 +36,7 @@ on the [MEGA65 Filehost](https://files.mega65.org). Release archives are
 | Aspect ratio, Swap Joysticks | |
 | CRT scanlines | *MEGA65 setting* leaves the VIC-IV CRT emulation ($D054.5) as the MEGA65 sets it (on, unless changed); *Off* removes the scanlines whatever $D054.5 says. The MEGA65 only applies the setting saved in the Configuration Utility when the SD card has a MEGA65 system partition, which the images made with `m65sd.py` do not have, so this is the way to turn them off for good |
 | Reset | Same as the reset button |
-| Reset to utility menu | Resets with ALT held for 3 s, which on the real machine is ALT + power on: the utility menu (configuration, SD card formatter, etc.). Holding ALT (or both SHIFTs) during a normal reset also works. On the MEGA65 the hypervisor disables the utility menu once BASIC has started until the next power cycle; here it stays available, as a reset is the closest MiSTer has to a power cycle. The menu offers *Configure MEGA65* and *Keyboard test* (kept in the colour RAM as on the MEGA65; the SD card formatter is left out, use `tools/m65sd.py`). Programs that use the colour RAM above 2 KB (80x50 text, some games) overwrite them until the core is loaded again |
+| Reset to utility menu | Resets with ALT held for 3 s, which on the real machine is ALT + power on: the utility menu (configuration, SD card formatter, etc.). Holding ALT (or both SHIFTs) during a normal reset also works. On the MEGA65 the hypervisor disables the utility menu once BASIC has started until the next power cycle; here it stays available, as a reset is the closest MiSTer has to a power cycle. The menu offers *Configure MEGA65* and *Keyboard test* (kept in the colour RAM as on the MEGA65; the SD card formatter is left out, use `tools/m65sd.py`). The ROM, BASIC 65 (80x50 text) and many programs overwrite that area, so the hypervisor keeps a copy in attic RAM ($8FF0800, taken on the first boot after the core is loaded) and puts it back when the utility menu is entered |
 
 ### Keyboard
 
@@ -46,13 +46,13 @@ on the [MEGA65 Filehost](https://files.mega65.org). Release archives are
 | RESTORE | Page Up (hold it ~1 s to open the Freezer) |
 | C= / MEGA | Windows key |
 | ALT | Alt |
-| NO SCROLL | Scroll Lock |
+| NO SCROLL | End (MiSTer takes Scroll Lock) |
 | HELP | Pause |
 | CLR/HOME | Home |
 | £ | Insert |
 | ↑ | Delete |
-| F9 - F14 | F9, F11, F12 |
-| ESC | Print Screen |
+| F9 - F14 | F9, F11, F10 (F12 opens the OSD) |
+| ESC | Page Down (MiSTer takes Print Screen for screenshots) |
 
 Keys go by position, not by what is printed on them (the C64/MEGA65
 symbols sit where they are on a US keyboard). F2, F4, F6 and F8 are SHIFT +
@@ -119,6 +119,16 @@ attic RAM and prints the result:
 
 ```
 DLOAD "ATTICTEST"
+RUN
+```
+
+`tools/atticben/ATTICBEN.D81` has `ATTICBEN`, which measures the time per
+access (ns, loop included) for sequential, every 8 bytes, every 64 bytes,
+random over 4 MB and write accesses, in chip RAM (as a reference) and in attic
+RAM, and shows which controller the core has (`DDR3R` or `SDRAM`):
+
+```
+DLOAD "ATTICBEN"
 RUN
 ```
 
@@ -190,18 +200,34 @@ The MEGA65 expansion ("attic") RAM at $8000000 normally lives in the DDR3
 (`rtl/port/ddr3_attic.vhd`), so no SDRAM board is needed: 64 MB at DDR3
 address $30000000 on the DE10-Nano, $10000000 on the Chameleon96.
 
+The DDR3 controller runs at 81 MHz (the clock of `slow_devices`). A read that
+misses fetches the whole 64-byte block around the address with one DDR3 burst
+(8 words, about the cost of a single word) into a 1 KB direct-mapped block
+cache, and answers as soon as the requested word arrives; if another miss
+comes in while the rest of the block is arriving, its burst is requested
+straight away. Writes go to the DDR3 and also update the cache. Sequential
+reads (DMA, music data) are about three times faster than with one DDR3 read
+per access. `MEGA65_DDR3_162=1` runs the controller at 162 MHz instead
+(experimental: 10-20 % less per access in simulation; Quartus needs
+`set_global_assignment -name SEED 2` to meet timing).
+
 It can go in the MiSTer SDRAM board instead, with the MEGA65's own SDRAM
-controller (`rtl/port/sdram_controller.vhd`, at 162 MHz), by adding to `MEGA65.qsf`:
+controller (`rtl/port/sdram_controller.vhd`), by adding to `MEGA65.qsf`:
 
 ```
 set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_SDRAM=1"
-set_global_assignment -name VERILOG_MACRO "MEGA65_SDRAM_READ_WAIT=0"
 ```
+
+The SDRAM runs at 81 MHz, the clock of `slow_devices` (the MEGA65 boards use
+162 MHz, but many MiSTer SDRAM boards are not reliable above 120-130 MHz);
+`MEGA65_SDRAM_162=1` runs it at 162 MHz. Two fixes to the controller: a
+request that arrived right after a refresh, or on the same clock as a cache
+line prefetch, could be lost (and a lost read hangs the CPU).
 
 With the SDRAM the attic RAM is 32 MB, which every MiSTer SDRAM board has
 (32, 64 and 128 MB boards all work). The controller is set up as Benitoss did
 for the Poseidon/NeptUNO (commit c1ada0b of Mega65_Altera): SDRAM
-initialised at power-up (200 us, eight refreshes), 9-bit columns, SDRAM clock
+initialised at power-up (200 us at 162 MHz, 400 us at 81, eight refreshes), 9-bit columns, SDRAM clock
 at 180 degrees and the CPU attic cache off ($D7FE.2) with $D7FE.4 = 1. Unlike
 his version, the refresh interval stays at 7.8 us (8K refreshes every 64 ms,
 what both the W9825G6KH and the AS4C16M16SA ask for), and A9 is driven low in
@@ -216,8 +242,8 @@ boards use).
 
 | | Used |
 |---|---|
-| ALM | 34,401 / 41,910 (82 %) |
-| M10K | 545 / 553 (99 %) |
+| ALM | 34,478 / 41,910 (82 %) |
+| M10K | 553 / 553 (100 %) |
 | DSP | 106 / 112 (95 %) |
 
 ## Credits
