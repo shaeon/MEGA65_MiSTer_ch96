@@ -2,7 +2,11 @@
 #
 # Cada noche (o a mano: Actions > Sync > Run workflow):
 #   1. Trae upstream/main y lo mezcla con main.
-#   2. Los conflictos en releases/ se resuelven solos quitando el fichero.
+#   2. Se queda con los workflows de este repositorio (.github/workflows):
+#      GITHUB_TOKEN no puede subir cambios en workflows (le falta el permiso
+#      "workflows", que no se le puede dar), y los de upstream no hacen
+#      falta aqui (build.yml solo compila en shaeon/MEGA65_MiSTer).
+#      Los conflictos en releases/ se resuelven solos quitando el fichero.
 #      Cualquier otro conflicto (por ejemplo en sys/ si cambia el framework
 #      de MiSTer) para el workflow y se avisa en el resumen: hay que
 #      resolverlo a mano.
@@ -60,6 +64,14 @@ jobs:
           fi
 
           git merge --no-ff --no-commit upstream/main || true
+
+          # workflows: los de este repositorio, sin cambios (ni nuevos)
+          git rm -r -q --cached --ignore-unmatch .github/workflows
+          git checkout HEAD -- .github/workflows
+          git clean -f -d -q -- .github/workflows
+          if ! git diff --cached --quiet HEAD -- .github/workflows; then
+            echo "::error::.github/workflows sigue con cambios"; exit 1
+          fi
 
           # conflictos en releases/: fuera
           # (los run de GitHub van con bash -eo pipefail: grep sin coincidencias no debe parar)
