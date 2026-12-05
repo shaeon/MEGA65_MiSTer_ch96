@@ -5,3 +5,6 @@
 [submodule "rtl/verilog-mos-sid"]
 	path = rtl/verilog-mos-sid
 	url = https://github.com/rampa069/verilog-mos-sid
+[submodule "rtl/netbridge"]
+	path = rtl/netbridge
+	url = https://github.com/shaeon/MiSTer_NetBridge.git

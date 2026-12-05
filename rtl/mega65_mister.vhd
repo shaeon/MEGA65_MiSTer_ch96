@@ -29,7 +29,9 @@ entity mega65_mister is
     -- DDR3 only: 1 runs the attic controller at 162 MHz (clock162, also
     -- DDRAM_CLK) instead of 81 MHz (pixelclock). slow_devices stays at 81:
     -- its requests last two 162 MHz cycles and are latched once.
-    ddr3_fast : integer := 0
+    ddr3_fast : integer := 0;
+    -- 1: the Ethernet controller, for networking through MiSTer NetBridge
+    with_net : integer := 0
     );
   port (
     clock27     : in  std_logic;
@@ -52,6 +54,11 @@ entity mega65_mister is
     -- Joysticks, active high: fire, up, down, left, right
     joy_a       : in  std_logic_vector(4 downto 0);
     joy_b       : in  std_logic_vector(4 downto 0);
+    -- Paddle/mouse POT lines (0 = capacitor still charging) and the drain strobe
+    pot_drain   : out std_logic;
+    pot_tick    : out std_logic;   -- 1 MHz tick at which the POT lines are sampled
+    pots_a      : in  std_logic_vector(1 downto 0);   -- y, x
+    pots_b      : in  std_logic_vector(1 downto 0);
 
     -- Video (clock27 domain, one pixel per clock27 cycle)
     red         : out unsigned(7 downto 0);
@@ -105,7 +112,18 @@ entity mega65_mister is
     ddram_rd         : out std_logic;
     ddram_din        : out std_logic_vector(63 downto 0);
     ddram_be         : out std_logic_vector(7 downto 0);
-    ddram_we         : out std_logic
+    ddram_we         : out std_logic;
+
+    -- C65 UART ($D600), to the MiSTer's UART (serial idles high)
+    uart_rx          : in  std_logic;
+    uart_tx          : out std_logic;
+
+    -- Ethernet controller's RMII side, to the virtual PHY (mega65_vphy.sv).
+    -- It runs on cpuclock, with clock162 as its 4x clock.
+    eth_rxd_in       : in  unsigned(1 downto 0);
+    eth_rxdv_in      : in  std_logic;
+    eth_txd_out      : out unsigned(1 downto 0);
+    eth_txen_out     : out std_logic
     );
 end mega65_mister;
 
@@ -123,6 +141,7 @@ architecture rtl of mega65_mister is
   signal sector_buffer_mapped : std_logic;
 
   signal joy3, joy4 : std_logic_vector(4 downto 0);
+  signal pot_drain_i : std_logic;
   signal machine_led : std_logic_vector(15 downto 0);
   signal fm_left, fm_right : signed(15 downto 0);
   signal cart_access_count : unsigned(7 downto 0);
@@ -188,6 +207,8 @@ architecture rtl of mega65_mister is
   signal rtc_bcd   : unsigned(55 downto 0);
 
 begin
+
+  pot_drain <= pot_drain_i;
 
   -- MiSTer sends the RTC once Linux knows the time; until then it is zero
   rtc_valid <= '1' when rtc(31 downto 24) /= x"00" else '0';
@@ -399,7 +420,11 @@ begin
   machine0: entity work.machine
     generic map (cpu_frequency => 40500000,
                  target => TARGET,
-                 num_eth_rx_buffers => 4,
+                 -- Ethernet through the virtual PHY (mega65_vphy.sv); two RX
+                 -- buffers (the fewest the controller works with) to save
+                 -- memory blocks
+                 num_eth_rx_buffers => 2,
+                 with_ethernet => with_net /= 0,
                  hyper_installed => true,
                  -- The CPU reading attic RAM straight from the controller's
                  -- cache line gave corrupted data (Benitoss found the same
@@ -420,9 +445,11 @@ begin
       cpuclock   => cpuclock,
       uartclock  => cpuclock,
       clock162   => clock162,
-      clock200   => clock162,       -- only used by ethernet (absent)
+      -- The Ethernet controller's clocks: no PHY is wired, so any clock
+      -- works as its "50 MHz" one, but clock200 must be exactly 4x it.
+      clock200   => clock162,       -- 4 x cpuclock, same PLL
       clock27    => clock27,
-      clock50mhz => clock50,
+      clock50mhz => cpuclock,
 
       sdram_t_or_hyperram_f => open,  -- we always use the SDRAM
       sdram_slow_clock => sdram_slow_clock,
@@ -495,6 +522,7 @@ begin
       keyleft => key_left,
       keyup => key_up,
       keyalt => key_alt,
+      mister_opts => "0000",           -- $D69D bits 7-4: no OSD options (yet)
 
       fa_fire  => not joy_a(4),
       fa_up    => not joy_a(3),
@@ -507,10 +535,12 @@ begin
       fb_left  => not joy_b(1),
       fb_right => not joy_b(0),
 
-      fa_potx => '0',
-      fa_poty => '0',
-      fb_potx => '0',
-      fb_poty => '0',
+      fa_potx => pots_a(0),
+      fa_poty => pots_a(1),
+      fb_potx => pots_b(0),
+      fb_poty => pots_b(1),
+      pot_drain => pot_drain_i,
+      phi_1mhz_ntsc_tick => pot_tick,
 
       f_index => '1',
       f_track0 => '1',
@@ -519,9 +549,13 @@ begin
       f_diskchanged => '1',
 
       eth_mdio => eth_mdio,
-      eth_rxd => "00",
+      uart_rx => uart_rx,
+      uart_tx => uart_tx,
+      eth_rxd => eth_rxd_in,
       eth_rxer => '0',
-      eth_rxdv => '0',
+      eth_rxdv => eth_rxdv_in,
+      eth_txd => eth_txd_out,
+      eth_txen => eth_txen_out,
       eth_interrupt => '0',
 
       -- SD card on bus 0, the internal card (hyppo tries bus 1, the external

@@ -304,58 +304,25 @@ begin
                 wr_upd     <= '1';  -- block cache: see WRITE_REQ
               end if;
             else
-              do_line := false;
-              if fast and prev_toggle_drive /= prev_prev_toggle then
-                -- (fast) the line address is worked out in PREFETCH
+              -- slow_devices asks for the previous or the next line (silent
+              -- prefetch): the line address is worked out in PREFETCH and
+              -- looked up in LOOKUP/DECIDE, so that the +/-1 and the tag
+              -- compare are not in one cycle
+              if prev_toggle_drive /= prev_prev_toggle then
                 prev_prev_toggle <= prev_toggle_drive;
                 pf_next  <= '0';
                 busy_int <= '1';
                 state    <= PREFETCH;
-              elsif fast and next_toggle_drive /= prev_next_toggle then
+              elsif next_toggle_drive /= prev_next_toggle then
                 prev_next_toggle <= next_toggle_drive;
                 pf_next  <= '1';
                 busy_int <= '1';
                 state    <= PREFETCH;
-              elsif prev_toggle_drive /= prev_prev_toggle then
-                -- slow_devices asks for the previous line (silent prefetch)
-                prev_prev_toggle <= prev_toggle_drive;
-                if line_addr(25 downto 3) /= 0 then
-                  tline := line_addr - 1;
-                  do_line := true;
-                end if;
-              elsif next_toggle_drive /= prev_next_toggle then
-                -- ... or the next one
-                prev_next_toggle <= next_toggle_drive;
-                tline := line_addr + 1;
-                do_line := true;
-              end if;
-              if do_line then
-                busy_int     <= '1';
-                silent_read  <= '1';
-                latched_addr <= tline & "000";
-                c_raddr      <= centry(tline);
-                bi := to_integer(tline(5 + blocks_log2 downto 6));
-                if fast then
-                  wr_seen <= write_request;
-                  state   <= LOOKUP;
-                elsif blk_valid(bi) = '1' and blk_tag(bi) = tline(26 downto 6 + blocks_log2) then
-                  wr_seen <= write_request;
-                  state   <= CACHE_RD;
-                else
-                  wr_seen        <= write_request;
-                  blk_valid(bi)  <= '0';
-                  blk_tag(bi)    <= tline(26 downto 6 + blocks_log2);
-                  ddram_addr     <= ddr_word(tline(26 downto 6) & "000");
-                  ddram_burstcnt <= x"08";
-                  rd_int       <= '1';
-                  fill_cnt       <= "000";
-                  state          <= BURST_REQ;
-                end if;
               end if;
             end if;
 
           when PREFETCH =>
-            -- (fast only) silent read of the next or previous line
+            -- silent read of the next or previous line
             silent_read <= '1';
             wr_seen     <= write_request;
             if pf_next = '1' then
@@ -370,7 +337,7 @@ begin
             end if;
 
           when LOOKUP =>
-            -- (fast only) compare with the registered address
+            -- compare with the registered address (fast reads and prefetches)
             bi := to_integer(latched_addr(5 + blocks_log2 downto 6));
             c_raddr <= centry(latched_addr(26 downto 3));
             if line_valid = '1' and line_addr = latched_addr(26 downto 3) and silent_read = '0' then
@@ -386,7 +353,7 @@ begin
             state <= DECIDE;
 
           when DECIDE =>
-            -- (fast only) act on the LOOKUP results; c_q is valid now
+            -- act on the LOOKUP results; c_q is valid now
             bi := to_integer(latched_addr(5 + blocks_log2 downto 6));
             if lk_line_hit = '1' then
               ans_row <= line_data;

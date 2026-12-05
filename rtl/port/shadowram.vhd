@@ -39,7 +39,9 @@ begin
   -- viciv clamps), so only the low 19 bits are used.
   addr_a <= std_logic_vector(to_unsigned(addressa mod 524288, 19));
   addr_b <= std_logic_vector(addressb(18 downto 0));
-  wren_a <= '1' when wea /= '0' and addressa < SIZE else '0';
+  -- gs4510 already turns writes at or beyond chipram_size into no write at
+  -- address 0, so no size check here: it sat on the CPU's worst path.
+  wren_a <= wea;
 
   process(ClkA)
   begin

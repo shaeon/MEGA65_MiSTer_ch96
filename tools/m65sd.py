@@ -18,8 +18,18 @@ is handled, which is where the MEGA65 looks for its files.
   m65sd.py footer IMAGE                 add a VHD footer if it is missing,
                                         so Windows can attach the image
   m65sd.py copy IMAGE NEW [--size MB]   new image (default 512 MB) with all
-                                        the files of IMAGE, e.g. to shrink an
-                                        8 GB card image to 2 GB
+                                        the files of IMAGE (and its settings,
+                                        sector 1), e.g. to shrink an 8 GB card
+                                        image to 2 GB
+  m65sd.py syspart IMAGE                add a MEGA65 system partition to an
+                                        image that has none (images made by
+                                        older versions of this tool)
+
+New images have a minimal MEGA65 system partition (type $41, the
+"MEGA65SYS00" header and nothing else) in the gap before the FAT32
+partition, as on a card set up by the MEGA65: the hypervisor of the
+original MEGA65 only applies the settings of the configuration utility
+(sector 1: PAL/NTSC and the rest) when it finds one.
 
 Files are always stored in one contiguous block, which the MEGA65 needs to
 mount D81 images. Names must fit 8.3 (they are upper-cased); longer names
@@ -37,6 +47,8 @@ import zipfile
 
 SECTOR = 512
 START = 2048        # first sector of the partition in new images
+SYSPART = 2         # first sector of the system partition (after the MBR
+                    # and the configuration sector, sector 1)
 RESERVED = 32
 NFATS = 2
 EOC = 0x0FFFFFFF
@@ -124,6 +136,51 @@ def read_sources(sources):
     return out
 
 
+# ---------------------------------------------------------------- system partition
+
+def syspart_entry(start, sectors):
+    return struct.pack('<B3sB3sII', 0x00, b'\xfe\xff\xff', 0x41, b'\xfe\xff\xff',
+                       start, sectors)
+
+
+def syspart_header():
+    # Only the magic: no frozen program or service slots (all sizes 0)
+    h = bytearray(SECTOR)
+    h[0:11] = b'MEGA65SYS00'
+    return bytes(h)
+
+
+def syspart(image):
+    with open(image, 'r+b') as f:
+        mbr = bytearray(f.read(SECTOR))
+        if mbr[510:512] != b'\x55\xaa':
+            raise SystemExit(image + ': no partition table')
+        used, free = [], None
+        for i in range(4):
+            e = 446 + 16 * i
+            ptype, start, count = mbr[e + 4], *struct.unpack_from('<II', mbr, e + 8)
+            if ptype == 0x41:
+                print(image + ': already has a system partition')
+                return
+            if ptype and count:
+                used.append(start)
+            elif free is None:
+                free = e
+        if free is None:
+            raise SystemExit(image + ': no free entry in the partition table')
+        end = min(used) if used else 0
+        if end < SYSPART + 1:
+            raise SystemExit(image + ': no room before the first partition')
+        f.seek(SYSPART * SECTOR)
+        if any(f.read((end - SYSPART) * SECTOR)):
+            raise SystemExit(image + ': sectors %d-%d are not empty, left alone'
+                             % (SYSPART, end - 1))
+        mbr[free:free + 16] = syspart_entry(SYSPART, end - SYSPART)
+        f.seek(0); f.write(mbr)
+        f.seek(SYSPART * SECTOR); f.write(syspart_header())
+    print(image + ': system partition added (sectors %d-%d)' % (SYSPART, end - 1))
+
+
 # ---------------------------------------------------------------- VHD
 
 def vhd_footer(size):
@@ -194,6 +251,7 @@ def create(image, size_mb, sources):
     mbr = bytearray(SECTOR)
     mbr[446:462] = struct.pack('<B3sB3sII', 0x00, b'\xfe\xff\xff', 0x0C, b'\xfe\xff\xff',
                                START, part_sectors)
+    mbr[462:478] = syspart_entry(SYSPART, START - SYSPART)
     mbr[510:512] = b'\x55\xaa'
     fat0 = struct.pack('<III', 0x0FFFFFF8, EOC, EOC)   # media, reserved, root dir
     root = struct.pack('<11sB20x', b'MEGA65     ', 0x08)
@@ -202,6 +260,7 @@ def create(image, size_mb, sources):
     with open(image, 'wb') as out:
         out.truncate(size)
         out.seek(0); out.write(mbr)
+        out.seek(SYSPART * SECTOR); out.write(syspart_header())
         base = START * SECTOR
         out.seek(base); out.write(bs)
         out.seek(base + SECTOR); out.write(fsinfo)
@@ -433,6 +492,13 @@ def copy(image, new, size_mb):
     if total > (size_mb - 16) * 1024 * 1024:
         raise SystemExit('%d MB of files do not fit in %d MB' % (total >> 20, size_mb))
     create(new, size_mb, [])
+    # settings of the configuration utility (sector 1)
+    with open(image, 'rb') as f:
+        f.seek(SECTOR)
+        config = f.read(SECTOR)
+    with open(new, 'r+b') as f:
+        f.seek(SECTOR)
+        f.write(config)
     w = Volume(new)
     for n, data in files:
         w.add_file(n, data)
@@ -453,7 +519,8 @@ def footer(image):
 
 
 def main(argv):
-    if len(argv) < 3 or argv[1] not in ('create', 'ls', 'add', 'rm', 'get', 'footer', 'copy'):
+    if len(argv) < 3 or argv[1] not in ('create', 'ls', 'add', 'rm', 'get', 'footer', 'copy',
+                                         'syspart'):
         print(__doc__)
         return 1
     cmd, image, rest = argv[1], argv[2], argv[3:]
@@ -477,6 +544,8 @@ def main(argv):
         get(image, rest[0], rest[1] if len(rest) > 1 else None)
     elif cmd == 'footer':
         footer(image)
+    elif cmd == 'syspart':
+        syspart(image)
     elif cmd == 'copy':
         size = 512
         if '--size' in rest:

@@ -17,7 +17,7 @@ module emu
 
 assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
-assign {UART_RTS, UART_TXD, UART_DTR} = 0;
+assign {UART_RTS, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
 assign VGA_SL = 0;
@@ -39,19 +39,25 @@ assign VIDEO_ARY = (!ar) ? 12'd3 : 12'd0;
 
 `include "build_id.v"
 localparam CONF_STR = {
-	"MEGA65;;",
+	"MEGA65;UART38400:19200:9600:4800:2400:1200:300;",
 	"-;",
 	"S0,IMGVHD,Mount SD card;",
 	"S1,D81,Drive 8 (D81);",
 	"-;",
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"O[3],Swap Joysticks,No,Yes;",
-	"O[4],CRT scanlines,MEGA65 setting,Off;",
+	"O[10:9],Mouse (1351),Port 1,Port 2,Off;",
+	"O[4],CRT scanlines,MEGA65,Off;",
 	"-;",
-	"T[0],Reset;",
-	"T[5],Reset to utility menu;",
-	"R[0],Reset and close OSD;",
+	"O[6],Keyboard,Positional,Symbolic;",
+	"H0O[8:7],PC layout,US,UK,German,Spanish;",
 	"-;",
+	"R[0],Reset;",
+	"R[5],Reset to utility menu;",
+	"-;",
+	"J1,Fire,Fire 2,Fire 3;",
+	"jn,A,B,X;",
+	"jp,B,A,Y;",
 	"V,v",`BUILD_DATE
 };
 
@@ -82,6 +88,7 @@ wire [127:0] status;
 wire [31:0] joy0, joy1;
 wire        ps2_kbd_clk, ps2_kbd_data;
 wire [10:0] ps2_key;
+wire [24:0] ps2_mouse;
 
 // Cursor up/left: the MEGA65 keyboard has them as separate lines (they are
 // SHIFT + cursor down/right in the C64 matrix). ps2_to_matrix only fakes
@@ -128,12 +135,13 @@ hps_io #(.CONF_STR(CONF_STR), .PS2DIV(2000), .VDNUM(2)) hps_io
 	.forced_scandoubler(forced_scandoubler),
 	.buttons(buttons),
 	.status(status),
-	.status_menumask(16'd0),
+	.status_menumask({15'd0, ~status[6]}),   // H0: PC layout only for Symbolic
 
 	.joystick_0(joy0),
 	.joystick_1(joy1),
 
 	.ps2_key(ps2_key),
+	.ps2_mouse(ps2_mouse),
 	.ps2_kbd_clk_out(ps2_kbd_clk),
 	.ps2_kbd_data_out(ps2_kbd_data),
 	.ps2_kbd_led_status(3'd0),
@@ -152,6 +160,23 @@ hps_io #(.CONF_STR(CONF_STR), .PS2DIV(2000), .VDNUM(2)) hps_io
 	.sd_buff_dout(sd_buff_dout),
 	.sd_buff_din(sd_buff_din),
 	.sd_buff_wr(sd_buff_wr)
+);
+
+///////////////////////////////////////////////////////////////////////////
+// Keyboard: positional (hps_io's PS/2 stream as it is) or symbolic (each PC
+// symbol on the MEGA65 key that types it, for the PC layout in the OSD).
+
+wire m65_ps2_clk, m65_ps2_data;
+mega65_keymap #(.PS2DIV(2000)) keymap
+(
+	.clk(cpuclock),
+	.symbolic(status[6]),
+	.layout(status[8:7]),
+	.ps2_key(ps2_key),
+	.hps_ps2_clk(ps2_kbd_clk),
+	.hps_ps2_data(ps2_kbd_data),
+	.ps2_clk(m65_ps2_clk),
+	.ps2_data(m65_ps2_data)
 );
 
 ///////////////////////////////////////////////////////////////////////////
@@ -241,9 +266,36 @@ assign LED_DISK = {1'b0, |sd_led_cnt};
 ///////////////////////////////////////////////////////////////////////////
 // MEGA65
 
-// MiSTer joystick: [0] right, [1] left, [2] down, [3] up, [4] fire
-wire [31:0] joy_a = status[3] ? joy1 : joy0;
-wire [31:0] joy_b = status[3] ? joy0 : joy1;
+// MiSTer joystick: [0] right, [1] left, [2] down, [3] up, [4] fire,
+// [5] fire 2, [6] fire 3
+wire [31:0] joy_a0 = status[3] ? joy1 : joy0;
+wire [31:0] joy_b0 = status[3] ? joy0 : joy1;
+
+// USB mouse as a Commodore 1351 on the port chosen in the OSD: position on the
+// POT lines, left button = fire, right button = up. On a port without the mouse,
+// fire 2 and fire 3 pull POT X and POT Y up, as on two- and three-button C64
+// joysticks: a pressed button reads low, a released one 255.
+wire        pot_drain, pot_tick, m_potx, m_poty, m_left, m_right;
+
+mega65_mouse1351 mouse1351
+(
+	.clk(cpuclock),
+	.ps2_mouse(ps2_mouse),
+	.pot_drain(pot_drain),
+	.pot_tick(pot_tick),
+	.pot_x(m_potx),
+	.pot_y(m_poty),
+	.btn_left(m_left),
+	.btn_right(m_right)
+);
+
+wire mouse_a = status[10:9] == 2'd0;
+wire mouse_b = status[10:9] == 2'd1;
+wire [4:0] mbtn = {m_left, m_right, 3'b000};
+wire [4:0] joy_a = joy_a0[4:0] | (mouse_a ? mbtn : 5'd0);
+wire [4:0] joy_b = joy_b0[4:0] | (mouse_b ? mbtn : 5'd0);
+wire [1:0] pots_a = mouse_a ? {m_poty, m_potx} : joy_a0[6:5];
+wire [1:0] pots_b = mouse_b ? {m_poty, m_potx} : joy_b0[6:5];
 
 wire  [7:0] m_red, m_green, m_blue;
 wire        m_hsync, m_vsync, m_de, pal50;
@@ -302,10 +354,76 @@ localparam ATTIC_SIZE_LOG2 = `MEGA65_ATTIC_SIZE_LOG2;
 localparam ATTIC_SIZE_LOG2 = 26;
 `endif
 
-assign DDRAM_CLK = DDR3_FAST ? clock162 : pixelclock;
+wire ddr_clk = DDR3_FAST ? clock162 : pixelclock;
+assign DDRAM_CLK = ddr_clk;
+
+///////////////////////////////////////////////////////////////////////////
+// Networking: the MEGA65's Ethernet controller through a virtual PHY and
+// MiSTer NetBridge (rtl/netbridge), sharing the DDR3 port with the attic RAM.
+// Off unless MEGA65_NET is defined: it needs the NetBridge helper, which is
+// not part of the official MiSTer framework (about 3,500 ALMs).
+
+`ifdef MEGA65_NET
+localparam NET = 1;
+`else
+localparam NET = 0;
+`endif
+
+wire  [7:0] m_ddr_burstcnt;
+wire [28:0] m_ddr_addr;
+wire        m_ddr_rd, m_ddr_we, m_ddr_busy, m_ddr_dout_ready;
+wire [63:0] m_ddr_din;
+wire  [7:0] m_ddr_be;
+
+wire [28:0] nb_ddr_addr;
+wire        nb_ddr_rd, nb_ddr_we, nb_ddr_busy, nb_ddr_dout_ready;
+wire [63:0] nb_ddr_din;
+wire  [7:0] nb_ddr_be;
+
+wire  [1:0] eth_rxd, eth_txd;
+wire        eth_rxdv, eth_txen;
+
+`ifdef MEGA65_NET
+reg [1:0] eth_rst_e = '1, eth_rst_d = '1;
+always @(posedge cpuclock)   eth_rst_e <= {eth_rst_e[0], ~reset_n};
+always @(posedge ddr_clk)    eth_rst_d <= {eth_rst_d[0], ~reset_n};
+
+mega65_vphy vphy
+(
+	.eclk(cpuclock), .ereset(eth_rst_e[1]),
+	.rmii_rxd(eth_rxd), .rmii_rxdv(eth_rxdv), .rmii_txd(eth_txd), .rmii_txen(eth_txen),
+	.dclk(ddr_clk), .dreset(eth_rst_d[1]),
+	.ddr_addr(nb_ddr_addr), .ddr_rd(nb_ddr_rd), .ddr_we(nb_ddr_we), .ddr_din(nb_ddr_din), .ddr_be(nb_ddr_be),
+	.ddr_busy(nb_ddr_busy), .ddr_dout(DDRAM_DOUT), .ddr_dout_ready(nb_ddr_dout_ready),
+	.helper()
+);
+
+netbridge_ddram_arb ddr_arb
+(
+	.clk(ddr_clk), .reset(eth_rst_d[1]),
+	.a_addr(m_ddr_addr), .a_burstcnt(m_ddr_burstcnt), .a_rd(m_ddr_rd), .a_we(m_ddr_we),
+	.a_din(m_ddr_din), .a_be(m_ddr_be), .a_busy(m_ddr_busy), .a_dout_ready(m_ddr_dout_ready),
+	.b_addr(nb_ddr_addr), .b_rd(nb_ddr_rd), .b_we(nb_ddr_we), .b_din(nb_ddr_din), .b_be(nb_ddr_be),
+	.b_busy(nb_ddr_busy), .b_dout_ready(nb_ddr_dout_ready),
+	.ddr_addr(DDRAM_ADDR), .ddr_burstcnt(DDRAM_BURSTCNT), .ddr_rd(DDRAM_RD), .ddr_we(DDRAM_WE),
+	.ddr_din(DDRAM_DIN), .ddr_be(DDRAM_BE), .ddr_busy(DDRAM_BUSY), .ddr_dout_ready(DDRAM_DOUT_READY)
+);
+`else
+// No networking: the attic RAM has the DDR3 port to itself
+assign DDRAM_ADDR       = m_ddr_addr;
+assign DDRAM_BURSTCNT   = m_ddr_burstcnt;
+assign DDRAM_RD         = m_ddr_rd;
+assign DDRAM_WE         = m_ddr_we;
+assign DDRAM_DIN        = m_ddr_din;
+assign DDRAM_BE         = m_ddr_be;
+assign m_ddr_busy       = DDRAM_BUSY;
+assign m_ddr_dout_ready = DDRAM_DOUT_READY;
+assign eth_rxd  = 2'b00;
+assign eth_rxdv = 1'b0;
+`endif
 
 mega65_mister #(.attic_in_ddr3(ATTIC_DDR3), .attic_base_mb(ATTIC_BASE_MB), .attic_size_log2(ATTIC_SIZE_LOG2),
-               .sdram_read_wait(SDRAM_READ_WAIT), .sdram_fast(SDRAM_FAST), .ddr3_fast(DDR3_FAST)) mega65
+               .sdram_read_wait(SDRAM_READ_WAIT), .sdram_fast(SDRAM_FAST), .ddr3_fast(DDR3_FAST), .with_net(NET)) mega65
 (
 	.clock27(clock27),
 	.cpuclock(cpuclock),
@@ -320,11 +438,15 @@ mega65_mister #(.attic_in_ddr3(ATTIC_DDR3), .attic_base_mb(ATTIC_BASE_MB), .atti
 	.key_left(key_left),
 	.no_scanlines(status[4]),
 	.key_alt(key_alt),
-	.ps2_clk(ps2_kbd_clk),
-	.ps2_data(ps2_kbd_data),
+	.ps2_clk(m65_ps2_clk),
+	.ps2_data(m65_ps2_data),
 
-	.joy_a(joy_a[4:0]),
-	.joy_b(joy_b[4:0]),
+	.joy_a(joy_a),
+	.joy_b(joy_b),
+	.pot_drain(pot_drain),
+	.pot_tick(pot_tick),
+	.pots_a(pots_a),
+	.pots_b(pots_b),
 
 	.red(m_red),
 	.green(m_green),
@@ -358,15 +480,23 @@ mega65_mister #(.attic_in_ddr3(ATTIC_DDR3), .attic_base_mb(ATTIC_BASE_MB), .atti
 	.sdram_dqml(SDRAM_DQML),
 	.sdram_dqmh(SDRAM_DQMH),
 
-	.ddram_busy(DDRAM_BUSY),
-	.ddram_burstcnt(DDRAM_BURSTCNT),
-	.ddram_addr(DDRAM_ADDR),
+	.ddram_busy(m_ddr_busy),
+	.ddram_burstcnt(m_ddr_burstcnt),
+	.ddram_addr(m_ddr_addr),
 	.ddram_dout(DDRAM_DOUT),
-	.ddram_dout_ready(DDRAM_DOUT_READY),
-	.ddram_rd(DDRAM_RD),
-	.ddram_din(DDRAM_DIN),
-	.ddram_be(DDRAM_BE),
-	.ddram_we(DDRAM_WE),
+	.ddram_dout_ready(m_ddr_dout_ready),
+	.ddram_rd(m_ddr_rd),
+	.ddram_din(m_ddr_din),
+	.ddram_be(m_ddr_be),
+	.ddram_we(m_ddr_we),
+
+	.uart_rx(UART_RXD),
+	.uart_tx(UART_TXD),
+
+	.eth_rxd_in(eth_rxd),
+	.eth_rxdv_in(eth_rxdv),
+	.eth_txd_out(eth_txd),
+	.eth_txen_out(eth_txen),
 
 	.rtc(rtc[55:0])
 );

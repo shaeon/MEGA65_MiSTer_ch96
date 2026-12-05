@@ -158,6 +158,11 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/verilog-mos-sid/sid_cutoff.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/port/sid/sid_filter_n.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/port/sid/sid_quad.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sd_card_m65.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/netbridge/hdl/netbridge.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/netbridge/hdl/netbridge_ddram_arb.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mega65_vphy.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mega65_keymap.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mega65_mouse1351.sv
 set_global_assignment -name QIP_FILE rtl/pll.qip
 set_global_assignment -name SDC_FILE MEGA65.sdc
 set_global_assignment -name SYSTEMVERILOG_FILE MEGA65.sv
