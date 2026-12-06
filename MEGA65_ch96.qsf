@@ -70,6 +70,9 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ALSA=1"
 set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_BASE_MB=256"
 set_global_assignment -name VERILOG_MACRO "MEGA65_ATTIC_SIZE_LOG2=26"
 
+# No secondary SD slot on the Chameleon96: no "I/O board SD" option.
+set_global_assignment -name VERILOG_MACRO "MEGA65_NO_IOSD=1"
+
 set_global_assignment -name SDC_FILE MEGA65_ch96.sdc
 
 source sys/pins_ch96.tcl
