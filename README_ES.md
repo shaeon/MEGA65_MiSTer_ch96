@@ -134,9 +134,11 @@ rutina en código máquina.
 
 El Freezer (mantener RESTORE) también cambia el disco de la unidad 8 por
 cualquier D81 de la imagen SD: pulsa `0`, elige la imagen y vuelve con `F3`.
-Necesita `FREEZER.M65` y la partición de sistema del MEGA65 (una tarjeta
-preparada en un MEGA65 de verdad tiene las dos cosas; las imágenes que crea
-`m65sd.py` no tienen la partición de sistema).
+Necesita `FREEZER.M65` (y sus programas auxiliares, de los `sdcard-files` de
+una versión del MEGA65) y una partición de sistema con ranuras de congelación,
+donde se guarda el programa congelado. Una tarjeta preparada en un MEGA65 de
+verdad tiene las dos cosas; a una imagen hecha con `m65sd.py` se le añaden las
+ranuras con `m65sd.py syspart IMAGEN --slots 16` (ver abajo).
 
 ### Imagen de la tarjeta SD
 
@@ -152,7 +154,12 @@ python3 tools/m65sd.py get MEGA65.vhd MEGA65.D81                  # sacar un fic
 python3 tools/m65sd.py footer tarjeta.img                         # para poder abrirla en Windows
 python3 tools/m65sd.py copy grande.vhd MEGA65.vhd --size 2048     # los mismos ficheros en una imagen nueva de 2 GB
 python3 tools/m65sd.py syspart vieja.vhd                          # añadir la partición de sistema a una imagen anterior
+python3 tools/m65sd.py syspart MEGA65.vhd --slots 16              # añadir 16 ranuras de congelación (1 MB cada una) para el Freezer
 ```
+
+`syspart --slots` pone al final de la imagen una partición de sistema nueva
+con las ranuras (el fichero crece 1 MB por ranura, más o menos) y deja como
+están la partición FAT32 y sus ficheros.
 
 Las imágenes nuevas llevan una partición de sistema del MEGA65 mínima (tipo
 $41, solo con la cabecera `MEGA65SYS00`) entre el sector de configuración

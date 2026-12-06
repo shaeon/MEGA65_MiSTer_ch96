@@ -129,9 +129,11 @@ too slow to read every byte at 38400, so receive with a machine code loop.
 
 The Freezer (hold RESTORE) can also change the disk in drive 8 to any D81 in
 the SD card image: press `0`, choose the image, and `F3` to go back. It
-needs `FREEZER.M65` and the MEGA65 system partition (an SD card prepared by
-a real MEGA65 has both; images made by `m65sd.py` do not have the system
-partition).
+needs `FREEZER.M65` (and its helpers, from the `sdcard-files` of a MEGA65
+release) and a system partition with freeze slots, where the frozen program
+is saved. An SD card prepared by a real MEGA65 has both; for an image made
+by `m65sd.py`, add the slots with `m65sd.py syspart IMAGE --slots 16` (see
+below).
 
 ### SD card image
 
@@ -147,7 +149,12 @@ python3 tools/m65sd.py get MEGA65.vhd MEGA65.D81                  # copy a file 
 python3 tools/m65sd.py footer card.img                            # make an image attachable in Windows
 python3 tools/m65sd.py copy big.vhd MEGA65.vhd --size 2048        # same files in a new 2 GB image
 python3 tools/m65sd.py syspart old.vhd                            # add the system partition to an older image
+python3 tools/m65sd.py syspart MEGA65.vhd --slots 16              # add 16 freeze slots (1 MB each) for the Freezer
 ```
+
+`syspart --slots` puts a new system partition with the freeze slots at the
+end of the image (the file grows by about 1 MB per slot) and leaves the FAT32
+partition and its files as they are.
 
 New images have a minimal MEGA65 system partition (type $41 with the
 `MEGA65SYS00` header only) between the configuration sector (sector 1) and

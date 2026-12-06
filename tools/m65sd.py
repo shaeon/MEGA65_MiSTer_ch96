@@ -24,6 +24,9 @@ is handled, which is where the MEGA65 looks for its files.
   m65sd.py syspart IMAGE                add a MEGA65 system partition to an
                                         image that has none (images made by
                                         older versions of this tool)
+  m65sd.py syspart IMAGE --slots N      add a system partition with N freeze
+                                        slots (1 MB each), which the Freezer
+                                        needs, at the end of the image
 
 New images have a minimal MEGA65 system partition (type $41, the
 "MEGA65SYS00" header and nothing else) in the gap before the FAT32
@@ -148,6 +151,67 @@ def syspart_header():
     h = bytearray(SECTOR)
     h[0:11] = b'MEGA65SYS00'
     return bytes(h)
+
+
+SLOT_SECTORS = 2048     # 1 MB per freeze slot: hyppo saves ~910 sectors
+                        # (384 KB RAM, 32 KB colour RAM, I/O, thumbnail...)
+FREEZE_AREA = 2048      # freeze area after the first MB of the partition
+                        # (header, settings, reserved), as MEGA65-FDISK does
+
+
+def syspart_header_slots(slots):
+    dir_sectors = (slots + 3) // 4          # 128-byte entries, 4 per sector
+    h = bytearray(syspart_header())
+    struct.pack_into('<IIIHH', h, 0x10, FREEZE_AREA,
+                     dir_sectors + slots * SLOT_SECTORS, SLOT_SECTORS,
+                     slots, dir_sectors)
+    return bytes(h), FREEZE_AREA + dir_sectors + slots * SLOT_SECTORS
+
+
+def syspart_slots(image, slots):
+    """System partition with freeze slots, appended after the last partition
+    (the gap before the FAT32 partition is too small for them)."""
+    if not 1 <= slots <= 1024:
+        raise SystemExit('--slots must be 1-1024')
+    footer_ = has_footer(image)
+    size = os.path.getsize(image) - (SECTOR if footer_ else 0)
+    with open(image, 'r+b') as f:
+        mbr = bytearray(f.read(SECTOR))
+        if mbr[510:512] != b'\x55\xaa':
+            raise SystemExit(image + ': no partition table')
+        old, free, end = None, None, 0
+        for i in range(4):
+            e = 446 + 16 * i
+            ptype, start, count = mbr[e + 4], *struct.unpack_from('<II', mbr, e + 8)
+            if ptype == 0x41:
+                old = (e, start)
+            elif ptype and count:
+                end = max(end, start + count)
+            elif free is None:
+                free = e
+        if old:
+            f.seek(old[1] * SECTOR)
+            if struct.unpack_from('<H', f.read(SECTOR), 0x1C)[0]:
+                raise SystemExit(image + ': the system partition already has freeze slots')
+            entry = old[0]
+        elif free is None:
+            raise SystemExit(image + ': no free entry in the partition table')
+        else:
+            entry = free
+        header, sectors = syspart_header_slots(slots)
+        start = max(end, -(-size // SECTOR))
+        start = -(-start // 2048) * 2048          # 1 MB aligned
+        f.truncate(size)                          # drop the VHD footer
+        f.truncate((start + sectors) * SECTOR)    # new sectors read as zeros
+        f.seek(start * SECTOR); f.write(header)
+        if old:                                   # retire the header-only one
+            f.seek(old[1] * SECTOR); f.write(bytes(SECTOR))
+        mbr[entry:entry + 16] = syspart_entry(start, sectors)
+        f.seek(0); f.write(mbr)
+        if footer_:
+            f.seek(0, 2); f.write(vhd_footer((start + sectors) * SECTOR))
+    print(image + ': system partition with %d freeze slots at sectors %d-%d (+%d MB)'
+          % (slots, start, start + sectors - 1, (start + sectors) * SECTOR // 2**20 - size // 2**20))
 
 
 def syspart(image):
@@ -545,7 +609,10 @@ def main(argv):
     elif cmd == 'footer':
         footer(image)
     elif cmd == 'syspart':
-        syspart(image)
+        if '--slots' in rest:
+            syspart_slots(image, int(rest[rest.index('--slots') + 1]))
+        else:
+            syspart(image)
     elif cmd == 'copy':
         size = 512
         if '--size' in rest:

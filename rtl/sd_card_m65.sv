@@ -356,6 +356,17 @@ always @(posedge clk_spi) begin
 			sbuf[6:0] <= {sbuf[5:0],mosi[0]};
 			bit_cnt <= bit_cnt + SZ[2:0];
 
+			// MEGA65: between the blocks of a CMD25 write, sdcard.vhdl keeps the card
+			// selected and clocks single bits while it waits for the busy signal to end,
+			// so the next data token (or the stop token) does not start on our byte
+			// boundary. Hunt for it bit by bit, as a real card does, and realign on it.
+			if(!OCTAL && write_state == WR_STATE_EXP_DTOKEN && cmd == 25 && !last_bit &&
+			   (ibuf == DATA_TOKEN_CMD25 || ibuf == STOP_TRAN)) begin
+				bit_cnt     <= 0;
+				buffer_ptr  <= 0;
+				write_state <= (ibuf == STOP_TRAN) ? WR_STATE_IDLE : WR_STATE_RECV_DATA;
+			end
+
 			if(last_bit) begin
 				// finished reading one byte
 				// byte counter runs against 15 byte boundary

@@ -221,12 +221,20 @@ assign sd_rd = {card_rd & card_d81, card_rd & ~card_d81};
 assign sd_wr = {card_wr & card_d81, card_wr & ~card_d81};
 assign sd_buff_din[1] = sd_buff_din[0];
 
-reg d81_mounted = 0, d81_readonly = 0;
+// Every mount (or eject) from the menu shows drive 0 empty for ~1.6 ms
+// first, so sdcardio sees a new disk going in even when one was already
+// mounted, and takes drive 0 back from an image hyppo attached since.
+reg d81_mounted = 0, d81_readonly = 0, d81_present = 0;
+reg [15:0] d81_swap = 0;
 always @(posedge cpuclock) begin
 	if (img_mounted[1]) begin
-		d81_mounted  <= |img_size;
+		d81_present  <= |img_size;
 		d81_readonly <= img_readonly;
+		d81_mounted  <= 0;
+		d81_swap     <= '1;
 	end
+	else if (d81_swap) d81_swap <= d81_swap - 1'd1;
+	else d81_mounted <= d81_present;
 end
 
 sd_card_m65 sd_card
