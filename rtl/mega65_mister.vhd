@@ -79,6 +79,12 @@ entity mega65_mister is
     sd_mosi     : out std_logic;
     sd_miso     : in  std_logic;
 
+    -- SD card bus 1, the MEGA65's external microSD (the I/O board SD slot)
+    sd2_cs_n    : out std_logic;
+    sd2_sclk    : out std_logic;
+    sd2_mosi    : out std_logic;
+    sd2_miso    : in  std_logic;
+
     led         : out std_logic;
     cpu_reset_n : out std_logic;   -- MEGA65 internal reset (for diagnostics)
 
@@ -558,16 +564,17 @@ begin
       eth_txen => eth_txen_out,
       eth_interrupt => '0',
 
-      -- SD card on bus 0, the internal card (hyppo tries bus 1, the external
-      -- microSD, first; it is not connected here)
+      -- SD card bus 0, the internal card: the mounted image. Bus 1, the
+      -- external microSD, which hyppo tries first: the I/O board SD slot
+      -- when the OSD option is on (otherwise MISO stays high: no card).
       cs_bo => sd_cs_n,
       sclk_o => sd_sclk,
       mosi_o => sd_mosi,
       miso_i => sd_miso,
-      cs2_bo => open,
-      sclk2_o => open,
-      mosi2_o => open,
-      miso2_i => '1',
+      cs2_bo => sd2_cs_n,
+      sclk2_o => sd2_sclk,
+      mosi2_o => sd2_mosi,
+      miso2_i => sd2_miso,
 
       slow_access_request_toggle => slow_access_request_toggle,
       slow_access_ready_toggle => slow_access_ready_toggle,

@@ -23,9 +23,21 @@ el core arranca con la OpenROM libre. La ROM (`MEGA65.ROM`) la carga el
 hypervisor desde la imagen, como en la máquina real; no se incluye porque
 tiene copyright.
 
-Las versiones del core del MEGA65 (con su carpeta `sdcard-files`) y la ROM
-están en el [Filehost del MEGA65](https://files.mega65.org). Vienen en `.7z`:
-hay que descomprimirlas antes.
+Los `sdcard-files` tienen que corresponder a la versión del core: cada versión
+del MEGA65 (0.96, 0.97, 0.98...) tiene los suyos, y los de otras versiones no
+funcionan bien con este core. Este core sigue la **versión 0.97**: cógelos del
+[core MEGA65 R6 0.97](https://files.mega65.org?id=5fddec06-abc1-46a8-8990-342c8d84e11f)
+del Filehost del MEGA65 (viene en `.7z`: hay que descomprimirlo antes). El
+enlace al [último core](https://files.mega65.org/?id=CoreMEGA65R6norom) apunta
+siempre a la versión más reciente, que puede ser más nueva que la que admite
+este core.
+
+La ROM tiene copyright y no se incluye. Con un MEGA65, copia su `MEGA65.ROM`.
+Sin él, el equipo del MEGA65 publica en el Filehost ficheros de diferencias
+(`.BDF`) que convierten la ROM original del Commodore 65 (`911001.bin`, que se
+encuentra en internet) en una ROM del MEGA65 con `bspatch`
+(`bspatch 911001.bin MEGA65.ROM 920xxx.BDF`); usa el de la versión de ROM de
+la versión del core.
 
 ### Menú
 
@@ -37,6 +49,7 @@ hay que descomprimirlas antes.
 | Botones del joystick | *Fire* (por defecto A) es el botón de disparo del joystick. *Fire 2* y *Fire 3* (por defecto B y X) son el segundo y tercer botón de los joysticks C64 de dos y tres botones, leídos en POT X y POT Y (un botón pulsado da un valor bajo); funcionan en un puerto de control sin el ratón |
 | Mouse (1351) | El ratón USB como un ratón Commodore 1351 en el puerto de control 1 (por defecto) o 2, u *Off*. El botón izquierdo es el disparo y el derecho es arriba del joystick, como en un 1351; en BASIC 65, `MOUSE ON` muestra un puntero que lo sigue |
 | CRT scanlines | *MEGA65* deja la emulación CRT del VIC-IV ($D054.5) como la pone el MEGA65 (activada, salvo que se cambie); *Off* quita las scanlines diga lo que diga $D054.5. Es la forma de quitarlas diga lo que diga la configuración del MEGA65 |
+| I/O board SD | *On* conecta la ranura SD de la placa de E/S de MiSTer al MEGA65 como su microSD externa (ver [Tarjeta SD de la placa de E/S](#tarjeta-sd-de-la-placa-de-es)). Desactivada por defecto; se aplica en el siguiente reset |
 | Keyboard, PC layout | *Positional* (por defecto) pone cada tecla del PC en la tecla del MEGA65 que está en el mismo sitio. *Symbolic* escribe lo que pone en la tecla del PC, según el *PC layout* elegido (US, UK, German o Spanish): ver [Teclado](#teclado) |
 | Reset | Como el botón de reset |
 | Reset to utility menu | Reset con ALT pulsada 3 s, que en la máquina real es ALT al encenderla: el menú de utilidades (configuración, formateo de la SD, etc.). También vale mantener ALT (o las dos SHIFT) en un reset normal. En el MEGA65 el hipervisor desactiva el menú de utilidades en cuanto arranca el BASIC hasta el siguiente apagado; aquí sigue disponible, porque en MiSTer un reset es lo más parecido a apagar y encender. El menú ofrece *Configure MEGA65* y *Keyboard test* (guardados en la RAM de color, como en el MEGA65; el formateador de la SD no se incluye, para eso está `tools/m65sd.py`). La ROM, el BASIC 65 (texto de 80x50) y muchos programas pisan esa zona, así que el hipervisor guarda una copia en la RAM attic ($8FF0800, en el primer arranque tras cargar el core) y la repone al entrar en el menú de utilidades |
@@ -192,6 +205,33 @@ que esté junto a ellos (hace falta Python 3 de python.org). Las imágenes
 llevan además el pie VHD, así que Windows también puede abrirlas con doble
 clic para copiar ficheros a mano.
 
+### Tarjeta SD de la placa de E/S
+
+Con **I/O board SD** activada, la ranura SD de la placa de E/S de MiSTer pasa
+a ser la microSD externa del MEGA65 (bus 1 de la tarjeta SD), y la imagen
+montada sigue siendo la SD interna (bus 0). Funciona como en un MEGA65 de
+verdad con una tarjeta en la ranura microSD trasera: el hipervisor usa el bus
+1 siempre que haya una tarjeta que responda ("USING SDCARD BUS 1" al
+arrancar), y si no, la imagen. El MEGA65 habla con la tarjeta directamente
+por SPI, a la misma velocidad que en la máquina real, así que su contenido se
+puede actualizar sacándola y llenándola en un ordenador, como la de un
+MEGA65 de verdad.
+
+- La tarjeta tiene que estar preparada como una del MEGA65: SDHC (4 GB o más),
+  FAT32, con `MEGA65.ROM` y los ficheros de la versión, y una partición de
+  sistema con ranuras para el Freezer. Una tarjeta formateada con el FDISK del
+  MEGA65 lo tiene todo; también una tarjeta con una imagen hecha con
+  `m65sd.py` (`create` y luego `syspart --slots 16`) grabada sector a sector
+  (Win32 Disk Imager, balenaEtcher, `dd`...).
+- La opción viene desactivada porque el hipervisor arranca de cualquier
+  tarjeta que encuentre en el bus 1: con la tarjeta de otro core en la
+  ranura, el MEGA65 no arrancaría de su imagen.
+- Se aplica en el siguiente reset, que es cuando el hipervisor elige la
+  tarjeta.
+- Necesita la ranura SD de la placa de E/S; sin ella, la opción no hace nada.
+- El MEGA65 escribe en la tarjeta (ajustes, el Freezer, imágenes de disco),
+  como en la máquina real: guarda copia de lo que tenga de valor.
+
 ### Prueba de la RAM attic
 
 `tools/attictest/ATTIC.D81` (móntalo como unidad 8) tiene `ATTICTEST`, que
@@ -286,7 +326,9 @@ La versión para la Chameleon96 (512 MB de DDR3, Template_MiSTer_ch96 de Manuel
 Teira) está en [shaeon/MEGA65_MiSTer_ch96](https://github.com/shaeon/MEGA65_MiSTer_ch96).
 Sigue a este repositorio y genera `MEGA65_AAAAMMDD_ch96.rbf`; allí la RAM attic
 es de 64 MB, en la dirección $10000000 de la DDR3, dentro de los 256 MB que
-el Linux de la Chameleon96 reserva para la FPGA.
+el Linux de la Chameleon96 reserva para la FPGA. La Chameleon96 no tiene ranura SD
+secundaria, así que su compilación define `MEGA65_NO_IOSD`: no aparece la
+opción "I/O board SD" y el MEGA65 arranca siempre de la imagen.
 
 ## Créditos
 

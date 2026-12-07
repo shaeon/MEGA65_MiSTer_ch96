@@ -18,7 +18,6 @@ module emu
 assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
 assign {UART_RTS, UART_DTR} = 0;
-assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
 assign VGA_SL = 0;
 assign VGA_F1 = 0;
@@ -48,6 +47,9 @@ localparam CONF_STR = {
 	"O[3],Swap Joysticks,No,Yes;",
 	"O[10:9],Mouse (1351),Port 1,Port 2,Off;",
 	"O[4],CRT scanlines,MEGA65,Off;",
+`ifndef MEGA65_NO_IOSD
+	"O[11],I/O board SD,Off,On;",
+`endif
 	"-;",
 	"O[6],Keyboard,Positional,Symbolic;",
 	"H0O[8:7],PC layout,US,UK,German,Spanish;",
@@ -204,6 +206,25 @@ wire reset_n = ~|reset_cnt;
 // SD card (SPI emulation of the mounted image)
 
 wire sd_cs_n, sd_sclk, sd_mosi, sd_miso;
+
+// SD card bus 1 (the MEGA65's external microSD): the SD slot of the I/O
+// board, straight to the card, when "I/O board SD" is on. Hyppo boots from
+// bus 1 whenever a card answers there, so it is off by default: a card from
+// another core in the slot would stop the MEGA65 from booting its image.
+// With it off, or with no card (the framework then holds SD_MISO high),
+// bus 1 sees no card and hyppo boots from the image as before.
+wire sd2_cs_n, sd2_sclk, sd2_mosi;
+// Boards without that slot (Chameleon96) define MEGA65_NO_IOSD: no option,
+// and bus 1 never sees a card.
+`ifdef MEGA65_NO_IOSD
+wire io_sd = 1'b0;
+`else
+wire io_sd = status[11];
+`endif
+assign SD_CS   = io_sd ? sd2_cs_n : 1'bZ;
+assign SD_SCK  = io_sd ? sd2_sclk : 1'bZ;
+assign SD_MOSI = io_sd ? sd2_mosi : 1'bZ;
+wire   sd2_miso = io_sd ? SD_MISO : 1'b1;
 
 // One emulated SD card for the MEGA65. Its sectors below D81_SECTOR are the
 // VHD image (MiSTer disk 0); from D81_SECTOR on, the D81 image (MiSTer
@@ -471,6 +492,10 @@ mega65_mister #(.attic_in_ddr3(ATTIC_DDR3), .attic_base_mb(ATTIC_BASE_MB), .atti
 	.sd_sclk(sd_sclk),
 	.sd_mosi(sd_mosi),
 	.sd_miso(sd_miso),
+	.sd2_cs_n(sd2_cs_n),
+	.sd2_sclk(sd2_sclk),
+	.sd2_mosi(sd2_mosi),
+	.sd2_miso(sd2_miso),
 
 	.led(m_led),
 	.cpu_reset_n(m_cpu_reset_n),

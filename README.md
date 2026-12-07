@@ -23,9 +23,20 @@ image the core starts with the free OpenROMs. The ROM (`MEGA65.ROM`) is
 loaded from the image by the hypervisor, as on the real machine; it is not
 included because it is copyrighted.
 
-The MEGA65 core releases (with their `sdcard-files` folder) and the ROM are
-on the [MEGA65 Filehost](https://files.mega65.org). Release archives are
-`.7z`: extract them first.
+The `sdcard-files` must match the core version: each MEGA65 release (0.96,
+0.97, 0.98...) has its own, and older ones don't work well with this core.
+This core follows **release 0.97**: take them from the
+[MEGA65 R6 core 0.97](https://files.mega65.org?id=5fddec06-abc1-46a8-8990-342c8d84e11f)
+on the MEGA65 Filehost (a `.7z` archive: extract it first). The
+[latest core](https://files.mega65.org/?id=CoreMEGA65R6norom) link always
+points to the newest release, which may be newer than this core supports.
+
+The ROM is copyrighted and is not included. With a MEGA65, copy its
+`MEGA65.ROM`. Without one, the MEGA65 team publishes on the Filehost diff
+files (`.BDF`) that turn the original Commodore 65 ROM (`911001.bin`, which
+can be found online) into a MEGA65 ROM with `bspatch`
+(`bspatch 911001.bin MEGA65.ROM 920xxx.BDF`); use the one for the ROM version
+of the release.
 
 ### Menu
 
@@ -37,6 +48,7 @@ on the [MEGA65 Filehost](https://files.mega65.org). Release archives are
 | Joystick buttons | *Fire* (default A) is the joystick fire button. *Fire 2* and *Fire 3* (defaults B and X) are the second and third buttons of two- and three-button C64 joysticks, read on POT X and POT Y (a pressed button reads low); they work on a control port without the mouse |
 | Mouse (1351) | The USB mouse as a Commodore 1351 mouse in control port 1 (the default) or 2, or *Off*. Left button is fire and right button is joystick up, as on a 1351; in BASIC 65, `MOUSE ON` shows a pointer that follows it |
 | CRT scanlines | *MEGA65* leaves the VIC-IV CRT emulation ($D054.5) as the MEGA65 sets it (on, unless changed); *Off* removes the scanlines whatever $D054.5 says. This is the way to turn them off whatever the MEGA65 configuration says |
+| I/O board SD | *On* connects the SD slot of the MiSTer I/O board to the MEGA65 as its external microSD (see [I/O board SD card](#io-board-sd-card)). Off by default; it takes effect at the next reset |
 | Keyboard, PC layout | *Positional* (the default) puts each PC key on the MEGA65 key in the same place. *Symbolic* types what is printed on the PC key, for the *PC layout* chosen (US, UK, German or Spanish): see [Keyboard](#keyboard) |
 | Reset | Same as the reset button |
 | Reset to utility menu | Resets with ALT held for 3 s, which on the real machine is ALT + power on: the utility menu (configuration, SD card formatter, etc.). Holding ALT (or both SHIFTs) during a normal reset also works. On the MEGA65 the hypervisor disables the utility menu once BASIC has started until the next power cycle; here it stays available, as a reset is the closest MiSTer has to a power cycle. The menu offers *Configure MEGA65* and *Keyboard test* (kept in the colour RAM as on the MEGA65; the SD card formatter is left out, use `tools/m65sd.py`). The ROM, BASIC 65 (80x50 text) and many programs overwrite that area, so the hypervisor keeps a copy in attic RAM ($8FF0800, taken on the first boot after the core is loaded) and puts it back when the utility menu is entered |
@@ -183,6 +195,31 @@ are 8.3. On Windows, `tools/windows/` has `crear_sd.bat`, `anadir_a_sd.bat`,
 to them). The images also carry a VHD footer, so Windows can attach them
 (double click) to copy files by hand.
 
+### I/O board SD card
+
+With **I/O board SD** on, the SD slot of the MiSTer I/O board becomes the
+MEGA65's external microSD (SD card bus 1), and the mounted image stays as the
+internal SD card (bus 0). It works as on a real MEGA65 with a card in the
+rear microSD slot: the hypervisor uses bus 1 whenever a card answers there
+("USING SDCARD BUS 1" while booting), and the image otherwise. The MEGA65
+talks to the card directly over SPI, at the same speed as on the real
+machine, so its contents can be updated by taking it out and filling it on a
+computer, like a real MEGA65 card.
+
+- The card must be set up as a MEGA65 card: SDHC (4 GB or more), FAT32, with
+  `MEGA65.ROM` and the release files, and a system partition with freeze
+  slots for the Freezer. A card formatted by the MEGA65's FDISK has all of
+  that; so does a card with an image made by `m65sd.py` (`create`, then
+  `syspart --slots 16`) written to it sector by sector (Win32 Disk Imager,
+  balenaEtcher, `dd`...).
+- The option is off by default because the hypervisor boots from any card it
+  finds on bus 1: with a card from another core in the slot, the MEGA65
+  would not boot from its image.
+- It takes effect at the next reset, when the hypervisor chooses the card.
+- It needs the I/O board's SD slot; without it, the option does nothing.
+- The MEGA65 writes to the card (settings, the Freezer, disk images), as on
+  the real machine: keep a copy of anything valuable on it.
+
 ### Attic RAM test
 
 `tools/attictest/ATTIC.D81` (mount it as drive 8) has `ATTICTEST`, which writes and reads back 256-byte blocks in each of the 8 MB of
@@ -264,7 +301,9 @@ The version for the Chameleon96 (512 MB of DDR3, Template_MiSTer_ch96 by
 Manuel Teira) is [shaeon/MEGA65_MiSTer_ch96](https://github.com/shaeon/MEGA65_MiSTer_ch96).
 It follows this repository and builds `MEGA65_AAAAMMDD_ch96.rbf`; there the
 attic RAM is 64 MB at DDR3 address $10000000, in the 256 MB that the
-Chameleon96 Linux keeps for the FPGA.
+Chameleon96 Linux keeps for the FPGA. The Chameleon96 has no secondary SD
+slot, so its build defines `MEGA65_NO_IOSD`: no "I/O board SD" option, and
+the MEGA65 always boots from the image.
 
 ## Attic RAM
 
