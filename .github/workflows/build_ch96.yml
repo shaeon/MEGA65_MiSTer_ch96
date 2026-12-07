@@ -130,7 +130,7 @@ jobs:
         run: |
           git config user.name "Shaeon (Carlos Palmero)"
           git config user.email "shaeon@users.noreply.github.com"
-          git pull --rebase --quiet origin main
+          git pull --rebase --quiet --no-recurse-submodules origin main
           mkdir -p releases
           cp dist/MEGA65_*_ch96.rbf releases/
           git add releases/
