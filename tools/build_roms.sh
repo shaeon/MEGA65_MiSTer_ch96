@@ -4,12 +4,14 @@
 #   hyppo.mif   - HICKUP.M65 (hypervisor), assembled with the MEGA65 acme
 #   charrom.mif - VIC-II character ROM, from assets/8x8font.png
 #   palette.mif - VIC-IV palette defaults, from src/vhdl/ram32x1024.vhdl
-#   colourram.mif - utility menu entries (Configure MEGA65, keyboard test)
+#   colourram.mif - utility menu entries (Configure MEGA65, FDISK/FORMAT,
+#                 keyboard test), packed with exomizer as the MEGA65 does
 #   shadowram.mif - chip RAM with the free OpenROMs (src/open-roms) at $20000,
 #                 used when there is no MEGA65.ROM on the SD card, and a
 #                 flash menu stub at $50000 and onboarding stub at $40000
 #                 (see below)
-# Needs: gcc, make, libpng-dev, python3.
+# Needs: gcc, make, libpng-dev, python3 and exomizer 3
+# (https://bitbucket.org/magli143/exomizer; set EXOMIZER if it is not in PATH).
 # Usage (from the repository root): tools/build_roms.sh
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,10 +33,18 @@ cp src/open-roms/bin/mega65.rom "$TMP/openroms.rom"
 
 # Utilities the hypervisor offers in the utility menu (ALT on reset). The
 # MEGA65 keeps them in the colour RAM from $0850 (bitstream contents); built
-# here with cc65 and Ophis from the submodules.
-git submodule update --init --depth 1 cc65 Ophis
+# here with cc65 and Ophis from the submodules and packed with exomizer
+# (self-extracting, as src/tools/utilpacker does).
+EXOMIZER=${EXOMIZER:-exomizer}
+command -v "$EXOMIZER" >/dev/null || { echo "exomizer not found (set EXOMIZER)" >&2; exit 1; }
+git submodule update --init --depth 1 cc65 Ophis src/mega65-fdisk src/mega65-libc
 make -s src/utilities/mega65_config.prg src/utilities/mega65_keyboardtest.prg >/dev/null
-cp src/utilities/mega65_config.prg src/utilities/mega65_keyboardtest.prg "$TMP/"
+make -s src/mega65-fdisk/m65fdisk.prg >/dev/null 2>&1
+for u in src/utilities/mega65_config.prg src/mega65-fdisk/m65fdisk.prg src/utilities/mega65_keyboardtest.prg; do
+    b=$(basename "$u" .prg)
+    cp "$u" "$TMP/$b.prg"
+    "$EXOMIZER" sfx sys -q -Di_irq_enter=0 -o "$TMP/$b.exo" "$u"
+done
 # On-screen keyboard (oskmem): font, key map and matrix font, as the
 # MEGA65 Makefile packs them
 make -s bin/asciifont.bin bin/osdmap.bin bin/matrixfont.bin >/dev/null
@@ -118,18 +128,17 @@ onb = vic4 + bytes([0xA9, 0x4C,            # LDA #$4C
              0x6C, 0x80, 0xCF])            # JMP ($CF80)
 chip[0x4000E:0x4000E + len(onb)] = onb
 mif(out + '/shadowram.mif', chip, 393216)
-# Colour RAM: the utility list the hypervisor reads from $0850 (the format
-# of src/tools/utilpacker). The MEGA65 build packs them with exomizer and
-# includes the SD card formatter; here they are stored as they are (the
-# formatter does not fit uncompressed and images are made with
-# tools/m65sd.py anyway). Each entry: "M65U", name (32), length, entry
-# point (from the BASIC SYS line), own offset and next offset (16 bit each),
-# then the PRG, which the hypervisor copies to $07FF.
+# Colour RAM: the utility list the hypervisor reads from $0850, built as
+# src/tools/utilpacker does: each utility packed with exomizer (sfx) and the
+# PROP.M65U.NAME string appended. Each entry: "M65U", name (32), length,
+# entry point (from the BASIC SYS line), own offset and next offset (16 bit
+# each), then the PRG, which the hypervisor copies to $07FF.
 cram = bytearray(32768)
 off = 2048 + 80
-for util in ('mega65_config.prg', 'mega65_keyboardtest.prg'):
-    body = open(tmp + '/' + util, 'rb').read()
-    m = re.search(rb'PROP\.M65U\.NAME=([^\x00]{1,31})', body)
+for util in ('mega65_config', 'm65fdisk', 'mega65_keyboardtest'):
+    m = re.search(rb'PROP\.M65U\.NAME=([^\x00]{1,31})', open(tmp + '/' + util + '.prg', 'rb').read())
+    body = open(tmp + '/' + util + '.exo', 'rb').read() + b'PROP.M65U.NAME=' + m.group(1)
+    assert len(body) < 32768
     sysm = re.search(rb'\x9e([0-9]{4,5})', body[:256])
     entry = int(sysm.group(1))
     nxt = off + 44 + len(body)
